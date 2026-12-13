@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Custom Metronome</title>
+<style>
+  :root {
+    --bg: #14161a; --panel: #1d2026; --text: #e8eaed; --muted: #8b93a1;
+    --accent: #ffd23d;
+    --high: #f28a3a;   --high-edge: #ffb375;
+    --medium: #e8d33a; --medium-edge: #fff08a;
+    --low: #78c4e0;    --low-edge: #bfe8f7;
+    --cell-h: 44px; --cell-gap: 4px; --label-w: 28px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; justify-content: center; padding: 24px 16px;
+  }
+  .app { width: 100%; max-width: 1040px; }
+  h1 { font-size: 1.3rem; margin: 0 0 16px; font-weight: 600; }
+  .panel { background: var(--panel); border-radius: 12px; padding: 18px; margin-bottom: 16px; }
+  .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+  label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 4px; }
+  input[type=number], select, input[type=text] {
+    background: #0f1115; color: var(--text); border: 1px solid #333945;
+    border-radius: 8px; padding: 8px 10px; font-size: 1rem;
+  }
+  input[type=number] { width: 90px; }
+  input[type=text] { width: 180px; }
+  .bpm-big { font-size: 3rem; font-weight: 700; width: 160px !important; text-align: center; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .tsig { display: flex; align-items: center; gap: 8px; }
+  .tsig span { font-size: 1.6rem; color: var(--muted); }
+  button {
+    background: #2a2e37; color: var(--text); border: 1px solid #3a3f4a; border-radius: 8px;
+    padding: 9px 14px; font-size: 0.95rem; cursor: pointer;
+  }
+  button:hover { background: #343945; }
+  button.primary { background: var(--accent); color: #111; border: none; font-weight: 700; font-size: 1.1rem; padding: 12px 36px; }
+  button.primary.running { background: #ff4d4d; color: #fff; }
+
+  /* ---- Beat grid: rows A/B/C, one column per beat, always a single line ---- */
+  .grid-wrap {
+    display: flex; margin: 14px auto 0; background: #2a2926; border-radius: 10px;
+    padding: 8px 10px 4px; width: fit-content; max-width: 100%; overflow: hidden;
+  }
+  .rowlabels { flex: 0 0 var(--label-w); display: flex; flex-direction: column; }
+  .rowlabels .corner { height: 32px; }
+  .rowlabels .rl {
+    height: calc(var(--cell-h) + var(--cell-gap) * 2);
+    display: flex; align-items: center; justify-content: flex-start;
+    font-weight: 700; font-size: 1.1rem; color: #f1efe9;
+  }
+  .cols { flex: 0 1 auto; min-width: 0; display: grid; }
+  .col {
+    min-width: 0; border-left: 1px solid rgba(255,255,255,0.14);
+    padding: 0 calc(var(--cell-gap) - 1px) var(--cell-gap) var(--cell-gap);
+    transition: background 0.05s;
+  }
+  .col:first-child { border-left: none; }
+  .col.active { background: rgba(255,255,255,0.09); }
+  .cnum {
+    height: 32px; display: flex; align-items: center; justify-content: center;
+    font-size: var(--numsize, 1.05rem); font-weight: 500; color: #f1efe9; overflow: hidden;
+  }
+  .col.active .cnum { color: var(--accent); font-weight: 700; }
+  .cell {
+    height: var(--cell-h); margin-bottom: calc(var(--cell-gap) * 2);
+    border: 1.5px solid rgba(255,255,255,0.75); border-radius: 4px;
+    background: #1f1e1c; cursor: pointer; user-select: none;
+    transition: transform 0.05s;
+  }
+  .cell:hover { border-color: #fff; }
+  .cell.high.on   { background: var(--high);   border-color: var(--high-edge); }
+  .cell.medium.on { background: var(--medium); border-color: var(--medium-edge); }
+  .cell.low.on    { background: var(--low);    border-color: var(--low-edge); }
+
+  .hint { color: var(--muted); font-size: 0.8rem; margin-top: 8px; line-height: 1.4; }
+  .legend { display: flex; gap: 14px; font-size: 0.8rem; color: var(--muted); margin-top: 8px; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
+.navlink{display:inline-block;margin:0 0 12px;padding:8px 14px;border:1px solid #3a4150;border-radius:8px;color:#e8eaed;background:#232833;text-decoration:none;font-size:14px}
+.navlink:hover{background:#2e3542}
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>Custom Metronome</h1>
+  <a class="navlink" href="clicktrack.html">Open Click Track Builder &rarr;</a>
+
+  <div class="panel">
+    <div class="row">
+      <div>
+        <label for="bpm">Tempo (BPM, quarter notes)</label>
+        <input type="number" id="bpm" class="bpm-big" min="1" max="600" value="120">
+      </div>
+      <div style="flex:1; min-width: 200px;">
+        <label for="bpmRange">Slider</label>
+        <input type="range" id="bpmRange" min="20" max="600" value="120">
+      </div>
+      <button id="tap">Tap tempo</button>
+    </div>
+    <div class="hint" id="rate"></div>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <div>
+        <label>Time signature</label>
+        <div class="tsig">
+          <input type="number" id="num" min="1" max="32" value="13">
+          <span>/</span>
+          <select id="den">
+            <option>1</option><option>2</option><option>4</option><option selected>8</option><option>16</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <label for="groups">Quick pattern by groups (e.g. 3,3,3,2,2)</label>
+        <div style="display:flex; gap:8px;">
+          <input type="text" id="groups" placeholder="3,3,3,2,2">
+          <button id="applyGroups">Apply</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-wrap">
+      <div class="rowlabels">
+        <div class="corner"></div>
+        <div class="rl">A</div>
+        <div class="rl">B</div>
+        <div class="rl">C</div>
+      </div>
+      <div class="cols" id="beats"></div>
+    </div>
+
+    <div class="legend">
+      <span><i style="background:var(--high)"></i>A = High</span>
+      <span><i style="background:var(--medium)"></i>B = Medium</span>
+      <span><i style="background:var(--low)"></i>C = Low</span>
+      <span>No cell selected = silent beat</span>
+    </div>
+    <div class="hint">Each column is one beat. Click a cell in row A, B or C to turn that sound on for the beat, and click it again to turn it off. You can select more than one sound per beat. A beat with nothing selected is silent. The tempo is in quarter notes per minute and stays constant. The click follows the bottom number of the time signature, so an x/8 bar clicks twice as fast as an x/4 bar and an x/16 bar four times as fast.</div>
+  </div>
+
+  <div class="panel row" style="justify-content:center;">
+    <button class="primary" id="start">Start</button>
+    <button id="allLow">All low</button>
+    <button id="resetPattern">Reset pattern</button>
+    <button id="clearPattern">Clear pattern</button>
+  </div>
+  <div class="hint" style="text-align:center;">Press Space to start/stop.</div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var MAX_BPM = 600, MIN_BPM = 1;
+  var KINDS = ['high', 'medium', 'low'];   // rows A, B, C
+  var FREQ = { high: 1800, medium: 1300, low: 900 };
+  var COL_W = 52;   // px; 44px cell + 4px left padding + 3px right padding + 1px divider
+
+  var bpmInput = document.getElementById('bpm');
+  var bpmRange = document.getElementById('bpmRange');
+  var numInput = document.getElementById('num');
+  var denSelect = document.getElementById('den');
+  var beatsEl = document.getElementById('beats');
+  var startBtn = document.getElementById('start');
+  var groupsInput = document.getElementById('groups');
+
+  var pattern = [];      // per beat: array of active sounds ('high' | 'medium' | 'low'); empty = silent
+  var colEls = [];       // column elements, one per beat
+  var audioCtx = null;
+  var running = false;
+  var currentBeat = 0;
+  var nextNoteTime = 0;
+  var timerId = null;
+  var uiQueue = [];      // {time, beat}
+  var rafId = null;
+
+  var LOOKAHEAD_MS = 25;
+  var SCHEDULE_AHEAD = 0.12;
+
+  function clampBpm(v) {
+    v = parseFloat(v);
+    if (isNaN(v)) v = 120;
+    return Math.min(MAX_BPM, Math.max(MIN_BPM, v));
+  }
+  function getBpm() { return clampBpm(bpmInput.value); }
+  function getNum() {
+    var n = parseInt(numInput.value, 10);
+    if (isNaN(n)) n = 4;
+    return Math.min(32, Math.max(1, n));
+  }
+  function getDen() { return parseInt(denSelect.value, 10); }
+
+  // BPM is quarter notes per minute. One click = one note of the bottom number,
+  // so clicks per minute = BPM * (bottom number / 4). Seconds per click:
+  function beatSeconds() { return 240 / (getBpm() * getDen()); }
+
+  function updateRate() {
+    var el = document.getElementById('rate');
+    if (!el) return;
+    var cpm = getBpm() * getDen() / 4;
+    el.textContent = 'Click rate: ' + (Math.round(cpm * 10) / 10) + ' clicks per minute';
+  }
+
+  function defaultState(i) { return i === 0 ? ['high'] : ['low']; }
+
+  function resizePattern() {
+    var n = getNum();
+    while (pattern.length < n) pattern.push(defaultState(pattern.length));
+    pattern.length = n;
+    if (currentBeat >= n) currentBeat = 0;
+  }
+
+  function renderBeats() {
+    var n = pattern.length;
+    beatsEl.innerHTML = '';
+    colEls = [];
+    // All beats stay on one line; columns shrink (get thinner) as beats are added.
+    // Each column is at most COL_W wide, which makes the cells square (COL_W minus padding = cell height).
+    // The grid only shrinks below that when it would not fit on the page.
+    beatsEl.style.gridTemplateColumns = 'repeat(' + n + ', minmax(0, 1fr))';
+    beatsEl.style.width = (n * COL_W) + 'px';
+    beatsEl.style.maxWidth = '100%';
+    var fs = n > 24 ? 0.6 : n > 16 ? 0.75 : n > 10 ? 0.9 : 1.05;
+    beatsEl.style.setProperty('--numsize', fs + 'rem');
+
+    pattern.forEach(function (state, i) {
+      var col = document.createElement('div');
+      col.className = 'col';
+
+      var num = document.createElement('div');
+      num.className = 'cnum';
+      num.textContent = i + 1;
+      col.appendChild(num);
+
+      KINDS.forEach(function (kind) {
+        var cell = document.createElement('div');
+        cell.className = 'cell ' + kind + (state.indexOf(kind) >= 0 ? ' on' : '');
+        cell.addEventListener('click', function () {
+          var pos = pattern[i].indexOf(kind);
+          if (pos >= 0) {
+            pattern[i].splice(pos, 1);      // deactivate
+            cell.classList.remove('on');
+          } else {
+            pattern[i].push(kind);          // activate
+            cell.classList.add('on');
+            previewClick(kind);
+          }
+          save();
+        });
+        col.appendChild(cell);
+      });
+
+      beatsEl.appendChild(col);
+      colEls.push(col);
+    });
+  }
+
+  function ensureAudio() {
+    if (!audioCtx) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AC();
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }
+
+  // kinds: array of active sounds for the beat. Empty = silent. All selected sounds play together.
+  function playClick(time, kinds) {
+    if (!kinds || !kinds.length) return;
+    var scale = 1 / Math.sqrt(kinds.length);   // keep stacked sounds from getting too loud
+    var dur = Math.min(0.04, beatSeconds() * 0.7);   // shorter clicks at very fast click rates
+    kinds.forEach(function (kind) {
+      var osc = audioCtx.createOscillator();
+      var gain = audioCtx.createGain();
+      osc.type = 'square';
+      osc.frequency.value = FREQ[kind] || 900;
+      var peak = (kind === 'high' ? 0.5 : kind === 'medium' ? 0.42 : 0.35) * scale;
+      gain.gain.setValueAtTime(0.0001, time);
+      gain.gain.exponentialRampToValueAtTime(peak, time + 0.001);
+      gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(time);
+      osc.stop(time + dur + 0.01);
+    });
+  }
+
+  function previewClick(kind) {
+    ensureAudio();
+    playClick(audioCtx.currentTime + 0.01, [kind]);
+  }
+
+  function scheduler() {
+    while (nextNoteTime < audioCtx.currentTime + SCHEDULE_AHEAD) {
+      playClick(nextNoteTime, pattern[currentBeat]);
+      uiQueue.push({ time: nextNoteTime, beat: currentBeat });
+      nextNoteTime += beatSeconds();
+      currentBeat = (currentBeat + 1) % pattern.length;
+    }
+    timerId = setTimeout(scheduler, LOOKAHEAD_MS);
+  }
+
+  function drawLoop() {
+    var now = audioCtx.currentTime;
+    var shown = null;
+    while (uiQueue.length && uiQueue[0].time <= now) shown = uiQueue.shift();
+    if (shown) {
+      for (var i = 0; i < colEls.length; i++) colEls[i].classList.toggle('active', i === shown.beat);
+    }
+    if (running) rafId = requestAnimationFrame(drawLoop);
+  }
+
+  function start() {
+    ensureAudio();
+    resizePattern();
+    running = true;
+    currentBeat = 0;
+    uiQueue = [];
+    nextNoteTime = audioCtx.currentTime + 0.08;
+    startBtn.textContent = 'Stop';
+    startBtn.classList.add('running');
+    scheduler();
+    rafId = requestAnimationFrame(drawLoop);
+  }
+
+  function stop() {
+    running = false;
+    clearTimeout(timerId);
+    cancelAnimationFrame(rafId);
+    uiQueue = [];
+    startBtn.textContent = 'Start';
+    startBtn.classList.remove('running');
+    for (var i = 0; i < colEls.length; i++) colEls[i].classList.remove('active');
+  }
+
+  function toggle() { running ? stop() : start(); }
+
+  // Persistence (safe if storage is unavailable)
+  function save() {
+    updateRate();
+    try {
+      localStorage.setItem('metronome-state', JSON.stringify({
+        bpm: getBpm(), num: getNum(), den: getDen(), pattern: pattern
+      }));
+    } catch (e) {}
+  }
+  function load() {
+    try {
+      var s = JSON.parse(localStorage.getItem('metronome-state') || 'null');
+      if (s) {
+        bpmInput.value = clampBpm(s.bpm);
+        bpmRange.value = Math.min(600, Math.max(20, clampBpm(s.bpm)));
+        numInput.value = s.num || 4;
+        denSelect.value = String(s.den || 4);
+        if (Array.isArray(s.pattern)) {
+          // Accepts the new format (arrays of sounds) and the old one (single strings).
+          pattern = s.pattern.map(function (x) {
+            if (Array.isArray(x)) return x.filter(function (k) { return KINDS.indexOf(k) >= 0; });
+            return KINDS.indexOf(x) >= 0 ? [x] : [];
+          });
+        }
+      }
+    } catch (e) {}
+  }
+
+  // Events
+  bpmInput.addEventListener('input', function () {
+    var v = clampBpm(bpmInput.value);
+    bpmRange.value = Math.min(600, Math.max(20, v));
+    save();
+  });
+  bpmInput.addEventListener('change', function () {
+    bpmInput.value = clampBpm(bpmInput.value);
+  });
+  bpmRange.addEventListener('input', function () {
+    bpmInput.value = bpmRange.value;
+    save();
+  });
+
+  numInput.addEventListener('change', function () {
+    numInput.value = getNum();
+    resizePattern();
+    renderBeats();
+    save();
+  });
+  denSelect.addEventListener('change', save);
+
+  document.getElementById('applyGroups').addEventListener('click', function () {
+    var parts = groupsInput.value.split(/[^0-9]+/).filter(Boolean).map(Number).filter(function (n) { return n > 0; });
+    if (!parts.length) return;
+    var total = parts.reduce(function (a, b) { return a + b; }, 0);
+    if (total > 32) { alert('Groups add up to ' + total + ' beats; the maximum is 32.'); return; }
+    numInput.value = total;
+    pattern = [];
+    parts.forEach(function (g) {
+      for (var i = 0; i < g; i++) pattern.push(i === 0 ? ['high'] : ['low']);
+    });
+    renderBeats();
+    save();
+  });
+
+  document.getElementById('allLow').addEventListener('click', function () {
+    pattern = pattern.map(function () { return ['low']; });
+    renderBeats(); save();
+  });
+  document.getElementById('clearPattern').addEventListener('click', function () {
+    pattern = pattern.map(function () { return []; });   // every beat blank (silent)
+    renderBeats(); save();
+  });
+  document.getElementById('resetPattern').addEventListener('click', function () {
+    pattern = pattern.map(function (_, i) { return defaultState(i); });
+    renderBeats(); save();
+  });
+
+  startBtn.addEventListener('click', toggle);
+  document.addEventListener('keydown', function (e) {
+    if (e.code === 'Space' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) {
+      e.preventDefault();
+      toggle();
+    }
+  });
+
+  // Tap tempo
+  var taps = [];
+  document.getElementById('tap').addEventListener('click', function () {
+    var now = performance.now();
+    if (taps.length && now - taps[taps.length - 1] > 2000) taps = [];
+    taps.push(now);
+    if (taps.length > 8) taps.shift();
+    if (taps.length >= 2) {
+      var avg = (taps[taps.length - 1] - taps[0]) / (taps.length - 1);
+      var bpm = Math.round(60000 / avg);
+      bpmInput.value = clampBpm(bpm);
+      bpmRange.value = Math.min(600, Math.max(20, clampBpm(bpm)));
+      save();
+    }
+  });
+
+  // Init
+  load();
+  resizePattern();
+  renderBeats();
+  updateRate();
+})();
+</script>
+</body>
+</html>

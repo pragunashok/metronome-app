@@ -1,0 +1,532 @@
+/* UI: sections, offsets, beat grid, transport, song and project handling. */
+(function (root) {
+  'use strict';
+  var CT = root.CT, A = CT.audio, W = CT.wave, TL = CT.tl, IO = CT.io;
+  var $ = function (id) { return document.getElementById(id); };
+  var LS_KEY = 'clicktrack-project-v1';
+  var COL_W = 52;   // px per beat column: 44 px square cell + padding + divider
+
+  var SEL_KEY = 'clicktrack-select-follow';
+  var selFollow = true;
+  try { var sv = root.localStorage.getItem(SEL_KEY); if (sv !== null) selFollow = sv === '1'; } catch (e) { /* ignore */ }
+  var S = CT.state = { project: null, tl: null, sel: 0, songRef: null };
+
+  // ---------- helpers ----------
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function round1(x) { return Math.round(x * 10) / 10; }
+  function round2(x) { return Math.round(x * 100) / 100; }
+  function sec() { return S.project.sections[S.sel]; }
+  function isLast(i) { return i === S.project.sections.length - 1; }
+
+  function fmtTime(t) {
+    var neg = t < 0; t = Math.abs(t);
+    var m = Math.floor(t / 60), s = t - m * 60;
+    var str = s.toFixed(3);
+    if (parseFloat(str) >= 60) { m += 1; str = '0.000'; }
+    return (neg ? '-' : '') + m + ':' + (parseFloat(str) < 10 ? '0' : '') + str;
+  }
+
+  var msgTimer = null;
+  function setMsg(text, kind) {
+    var el = $('msg');
+    el.hidden = false;
+    el.className = 'msg' + (kind ? ' ' + kind : '');
+    el.textContent = text;
+    clearTimeout(msgTimer);
+    msgTimer = setTimeout(function () { el.hidden = true; }, kind === 'err' ? 12000 : 6000);
+  }
+
+  function songRef() {
+    return A.song ? { name: A.song.name, size: A.song.size, duration: A.song.duration, hash: A.song.hash } : S.songRef;
+  }
+
+  // ---------- persistence in this browser ----------
+  function loadLocal() {
+    try {
+      var raw = root.localStorage.getItem(LS_KEY);
+      if (raw) {
+        var o = JSON.parse(raw);
+        S.project = TL.normalizeProject(o.project);
+        S.songRef = o.songRef || null;
+        return;
+      }
+    } catch (e) { /* ignore */ }
+    S.project = TL.newProject();
+  }
+  function saveLocal() {
+    try { root.localStorage.setItem(LS_KEY, JSON.stringify({ project: S.project, songRef: songRef() })); } catch (e) { /* ignore */ }
+  }
+
+  // ---------- timeline rebuild ----------
+  function rebuild() {
+    S.tl = TL.compute(S.project, A.song ? A.song.duration : 0);
+    if (S.sel >= S.project.sections.length) S.sel = S.project.sections.length - 1;
+    A.resync();
+    renderChips();
+    updateReadouts();
+    W.refresh();
+    saveLocal();
+  }
+
+  // ---------- sections list ----------
+  function renderChips() {
+    var box = $('chips');
+    box.innerHTML = '';
+    S.project.sections.forEach(function (s, i) {
+      var b = document.createElement('button');
+      b.className = 'chip' + (i === S.sel ? ' sel' : '');
+      b.innerHTML = '<b>S' + (i + 1) + '</b> ' + round2(s.bpm) + ' BPM · ' + s.num + '/' + s.den + ' · ' + S.tl.bars[i] + ' bars<br><small>from ' + fmtTime(S.tl.starts[i]) + '</small>';
+      b.addEventListener('click', function () { select(i); });
+      box.appendChild(b);
+    });
+  }
+
+  function select(i) {
+    S.sel = i;
+    renderChips();
+    renderEditor();
+    W.draw();
+    if (A.playing && A.loopOn) A.restart();
+  }
+
+  // ---------- editor ----------
+  function updateReadouts() {
+    var s = sec(), i = S.sel, n = S.project.sections.length, last = isLast(i);
+    $('edTitle').textContent = 'Section ' + (i + 1) + ' of ' + n;
+    $('edRange').textContent = fmtTime(S.tl.starts[i]) + ' → ' + fmtTime(S.tl.ends[i]) + ' · ' + S.tl.bars[i] + ' bars · one bar = ' + round2(S.tl.barSecs[i]) + ' s';
+    var cpm = s.bpm * s.den / 4;
+    $('rate').textContent = 'Click rate: ' + round2(cpm) + ' clicks per minute (one click per 1/' + s.den + ' note)';
+    var toEndOn = last && s.toEnd;
+    $('toEndWrap').style.display = last ? '' : 'none';
+    $('toEnd').checked = toEndOn;
+    $('bars').disabled = toEndOn;
+    if (root.document.activeElement !== $('bars')) $('bars').value = toEndOn ? S.tl.bars[i] : s.bars;
+    $('alignPrev').textContent = i === 0 ? 'Start at beginning of song' : 'Align to after previous bar';
+    $('offsetLabel').textContent = i === 0 ? 'Offset of the start of the song (ms)' : 'Offset before this section (ms)';
+    $('offsetHint').textContent = i === 0
+      ? 'Positive: the first bar starts later than the start of the audio. Negative: it starts earlier (a count-in region is added in front).'
+      : 'Positive: this section starts later, leaving a gap after the previous section. Negative: it starts earlier, and clicks of the previous section that would overlap are dropped.';
+    $('splitBar').max = Math.max(1, S.tl.bars[i] - 1);
+  }
+
+  function renderEditor() {
+    var s = sec();
+    $('bpm').value = round2(s.bpm);
+    $('bpmRange').value = TL.clamp(Math.round(s.bpm), 20, 600);
+    $('num').value = s.num;
+    $('den').value = String(s.den);
+    $('offsetMs').value = round1(s.offsetSec * 1000);
+    renderGrid();
+    updateReadouts();
+  }
+
+  // ---------- beat grid ----------
+  var colEls = [], lastActive = -1;
+
+  function renderGrid() {
+    var s = sec(), n = s.pattern.length, box = $('beats');
+    box.innerHTML = '';
+    colEls = []; lastActive = -1;
+    box.style.gridTemplateColumns = 'repeat(' + n + ', minmax(0, 1fr))';
+    box.style.width = (n * COL_W) + 'px';
+    box.style.maxWidth = '100%';
+    box.style.setProperty('--numsize', (n > 24 ? 0.6 : n > 16 ? 0.75 : n > 10 ? 0.9 : 1.05) + 'rem');
+
+    s.pattern.forEach(function (state, i) {
+      var col = document.createElement('div');
+      col.className = 'col';
+      var num = document.createElement('div');
+      num.className = 'cnum';
+      num.textContent = i + 1;
+      col.appendChild(num);
+      TL.KINDS.forEach(function (kind) {
+        var cell = document.createElement('div');
+        cell.className = 'cell ' + kind + (state.indexOf(kind) >= 0 ? ' on' : '');
+        cell.addEventListener('click', function () {
+          var arr = s.pattern[i].slice(), p = arr.indexOf(kind);
+          if (p >= 0) { arr.splice(p, 1); cell.classList.remove('on'); }
+          else { arr.push(kind); cell.classList.add('on'); A.preview([kind]); }
+          s.pattern[i] = TL.KINDS.filter(function (k) { return arr.indexOf(k) >= 0; });
+          rebuild();
+        });
+        col.appendChild(cell);
+      });
+      box.appendChild(col);
+      colEls.push(col);
+    });
+  }
+
+  function highlight(pos) {
+    var ev = S.tl.events, k = TL.lastIndexAtOrBefore(ev, pos), e = ev[k];
+    var active = (e && e.section === S.sel && pos - e.time < 0.25 && (A.playing || pos - e.time < 0.02)) ? e.beat : -1;
+    if (active !== lastActive) {
+      if (lastActive >= 0 && colEls[lastActive]) colEls[lastActive].classList.remove('active');
+      if (active >= 0 && colEls[active]) colEls[active].classList.add('active');
+      lastActive = active;
+    }
+  }
+
+  // ---------- transport ----------
+  function posText(pos) {
+    var ev = S.tl.events, k = TL.lastIndexAtOrBefore(ev, pos), e = ev[k];
+    if (!e) return '';
+    return e.countIn ? 'Count-in · beat ' + (e.beat + 1) : 'S' + (e.section + 1) + ' · bar ' + (e.bar + 1) + ' · beat ' + (e.beat + 1);
+  }
+
+  A.onFrame = function (pos) {
+    $('timeDisp').textContent = fmtTime(pos);
+    $('posDisp').textContent = posText(pos);
+    if (A.playing) W.followPlayhead(pos);
+    if (A.playing && selFollow) {
+      var ai = TL.sectionAt(S.tl, pos);
+      var ae = document.activeElement;
+      if (ai !== S.sel && !(ae && /INPUT|SELECT|TEXTAREA/.test(ae.tagName))) {
+        S.sel = ai; renderChips(); renderEditor();
+      }
+    }
+    W.draw();
+    highlight(pos);
+  };
+  A.onState = function () {
+    var b = $('btnPlay');
+    b.textContent = A.playing ? '⏸ Pause' : '▶ Play';
+    b.classList.toggle('running', A.playing);
+  };
+
+  W.onSeek = function (t) {
+    A.seek(t);
+    var i = TL.sectionAt(S.tl, t);
+    if (i !== S.sel) select(i);
+  };
+
+  // ---------- song and project files ----------
+  function updateSongInfo(cmp) {
+    var el = $('songInfo');
+    el.className = 'hint';
+    if (A.song) {
+      var t = 'Song: ' + A.song.name + ' · ' + fmtTime(A.song.duration);
+      if (cmp) {
+        t += cmp.ok ? ' · matches the project (' + cmp.note + ')' : ' · WARNING: not the song this project was made with (' + cmp.note + ')';
+        el.className = 'hint ' + (cmp.ok ? 'good' : 'warn');
+      }
+      el.textContent = t;
+    } else if (S.songRef) {
+      el.textContent = 'This project was made with "' + S.songRef.name + '" (' + fmtTime(S.songRef.duration || 0) + '). Load that song with "Load song…" to line the grid up with it.';
+      el.className = 'hint warn';
+    } else {
+      el.textContent = 'No song loaded. You can build a click track without one, but load a song to align the click and to export click + song.';
+    }
+  }
+
+  function onSongFile(file) {
+    A.pause();
+    $('songInfo').className = 'hint';
+    $('songInfo').textContent = 'Decoding ' + file.name + '…';
+    var before = S.songRef;
+    A.loadSong(file).then(function () {
+      var cmp = IO.compareSong(before, A.song);
+      S.songRef = songRef();
+      rebuild();
+      A.playhead = -S.tl.lead;
+      A.onFrame(A.playhead);
+      W.fit();
+      updateSongInfo(cmp);
+    }).catch(function (err) {
+      updateSongInfo(null);
+      setMsg('Could not read that audio file: ' + (err && err.message ? err.message : 'unsupported format'), 'err');
+    });
+  }
+
+  function syncSettingsUI() {
+    var p = S.project;
+    $('clickVol').value = Math.round(p.clickVolume * 100);
+    $('songVol').value = Math.round(p.songVolume * 100);
+    $('countIn').value = String(p.countInBars);
+    A.clickVol = p.clickVolume; A.songVol = p.songVolume;
+    A.applyVolumes();
+  }
+
+  function onProjectFile(file) {
+    file.text().then(function (txt) {
+      var r = IO.parseProject(txt);
+      A.pause();
+      if (!r.songFile) return r;
+      $('songInfo').className = 'hint';
+      $('songInfo').textContent = 'Decoding the song stored in the project…';
+      return A.loadSong(r.songFile).then(function () { return r; });
+    }).then(function (r) {
+      S.project = r.project; S.songRef = r.songRef; S.sel = 0;
+      syncSettingsUI();
+      rebuild();
+      renderEditor();
+      A.playhead = -S.tl.lead;
+      A.onFrame(A.playhead);
+      W.fit();
+      updateSongInfo(IO.compareSong(S.songRef, A.song));
+      setMsg('Opened ' + file.name + (r.songFile ? ' (song included).' : '.'), 'ok');
+    }).catch(function (e) { setMsg('Could not open project: ' + e.message, 'err'); });
+  }
+
+  // Left/Right arrows: jump to the previous/next click position (works paused or playing).
+  function stepBeat(dir) {
+    var ev = S.tl.events;
+    if (!ev.length) return;
+    var pos = A.currentPos(), i = TL.lastIndexAtOrBefore(ev, pos), target;
+    if (dir > 0) {
+      target = ev[Math.min(i + 1, ev.length - 1)].time;
+    } else if (i < 0) {
+      target = ev[0].time;
+    } else {
+      var gap = i + 1 < ev.length ? ev[i + 1].time - ev[i].time : 0.5;
+      // Just after a beat starts, "previous" means the one before it; late in a beat, it means this beat's start.
+      var j = (pos - ev[i].time > 0.5 * gap) ? i : Math.max(0, i - 1);
+      target = ev[j].time;
+    }
+    W.onSeek(target);
+  }
+
+  // ---------- wiring ----------
+  function wire() {
+    // files
+    $('btnLoadSong').addEventListener('click', function () { $('songFile').click(); });
+    $('songFile').addEventListener('change', function () { if (this.files[0]) onSongFile(this.files[0]); this.value = ''; });
+    $('btnOpenProj').addEventListener('click', function () { $('projFile').click(); });
+    $('projFile').addEventListener('change', function () { if (this.files[0]) onProjectFile(this.files[0]); this.value = ''; });
+    $('btnSaveProj').addEventListener('click', function () { IO.saveProject(); setMsg($('embedSong').checked ? 'Project saved with the song included.' : 'Project saved without the song. Keep it next to the song file.', 'ok'); });
+
+    $('btnExport').addEventListener('click', function () {
+      var btn = this;
+      A.pause();
+      btn.disabled = true;
+      $('exportRow').hidden = false;
+      $('exportProg').value = 0;
+      $('exportMsg').textContent = 'Rendering…';
+      setTimeout(function () {
+        IO.exportMp3(+$('kbps').value, function (p) {
+          $('exportProg').value = p * 100;
+          $('exportMsg').textContent = 'Encoding… ' + Math.round(p * 100) + '%';
+        }).then(function (r) {
+          setMsg('Exported ' + fmtTime(r.seconds) + ' (' + (r.bytes / 1048576).toFixed(1) + ' MB). Left channel = click, right channel = song.', 'ok');
+        }).catch(function (e) {
+          setMsg('Export failed: ' + e.message, 'err');
+        }).then(function () {
+          btn.disabled = false;
+          $('exportRow').hidden = true;
+        });
+      }, 30);
+    });
+
+    // transport
+    $('btnPlay').addEventListener('click', function () { A.toggle(); });
+    $('btnStop').addEventListener('click', function () { A.stop(); });
+    $('zoomIn').addEventListener('click', function () { W.zoomBy(1.4); });
+    $('zoomOut').addEventListener('click', function () { W.zoomBy(1 / 1.4); });
+    $('zoomFit').addEventListener('click', function () { W.fit(); });
+    $('selFollow').checked = selFollow;
+    $('selFollow').addEventListener('change', function () {
+      selFollow = this.checked;
+      try { root.localStorage.setItem(SEL_KEY, selFollow ? '1' : '0'); } catch (e) { /* ignore */ }
+    });
+    $('follow').addEventListener('change', function () { W.follow = this.checked; });
+    $('loopSec').addEventListener('change', function () { A.loopOn = this.checked; if (A.playing) A.restart(); });
+
+    $('clickVol').addEventListener('input', function () { S.project.clickVolume = this.value / 100; A.clickVol = S.project.clickVolume; A.applyVolumes(); saveLocal(); });
+    $('songVol').addEventListener('input', function () { S.project.songVolume = this.value / 100; A.songVol = S.project.songVolume; A.applyVolumes(); saveLocal(); });
+    $('muteClick').addEventListener('change', function () { A.muteClick = this.checked; A.applyVolumes(); });
+    $('muteSong').addEventListener('change', function () { A.muteSong = this.checked; A.applyVolumes(); });
+    $('splitPrev').addEventListener('change', function () { A.splitPreview = this.checked; A.applyVolumes(); });
+    $('countIn').addEventListener('change', function () { S.project.countInBars = +this.value; rebuild(); });
+
+    // section list actions
+    $('secAdd').addEventListener('click', function () {
+      var secs = S.project.sections, last = secs[secs.length - 1];
+      var ns = clone(last);
+      ns.offsetSec = 0; ns.toEnd = true;
+      if (last.toEnd) { ns.bars = 8; }
+      last.toEnd = false;
+      secs.push(ns);
+      S.sel = secs.length - 1;
+      rebuild(); renderEditor();
+    });
+    $('secDup').addEventListener('click', function () {
+      var secs = S.project.sections, s = sec(), c = clone(s);
+      c.offsetSec = 0;
+      c.toEnd = isLast(S.sel) && s.toEnd;
+      s.toEnd = false;
+      secs.splice(S.sel + 1, 0, c);
+      S.sel += 1;
+      rebuild(); renderEditor();
+    });
+    $('secDel').addEventListener('click', function () {
+      var secs = S.project.sections;
+      if (secs.length <= 1) { setMsg('A project needs at least one section.', 'err'); return; }
+      var wasLastToEnd = isLast(S.sel) && sec().toEnd;
+      secs.splice(S.sel, 1);
+      S.sel = Math.min(S.sel, secs.length - 1);
+      if (wasLastToEnd) secs[secs.length - 1].toEnd = true;
+      rebuild(); renderEditor();
+    });
+    $('splitHere').addEventListener('click', function () {
+      var i = S.sel, pos = A.currentPos();
+      var k = Math.round((pos - S.tl.starts[i]) / S.tl.barSecs[i]);
+      $('splitBar').value = TL.clamp(k, 1, Math.max(1, S.tl.bars[i] - 1));
+    });
+    $('splitGo').addEventListener('click', function () {
+      var i = S.sel, s = sec(), eb = S.tl.bars[i], k = Math.round(+$('splitBar').value);
+      if (!(k >= 1 && k < eb)) { setMsg('Pick a split bar between 1 and ' + (eb - 1) + ' (this section has ' + eb + ' bars).', 'err'); return; }
+      var second = clone(s);
+      second.bars = eb - k;
+      second.offsetSec = 0;
+      second.toEnd = isLast(i) && s.toEnd;
+      s.bars = k; s.toEnd = false;
+      S.project.sections.splice(i + 1, 0, second);
+      S.sel = i + 1;
+      rebuild(); renderEditor();
+    });
+
+    // editor fields
+    $('bpm').addEventListener('input', function () {
+      var v = parseFloat(this.value);
+      if (!(v > 0)) return;
+      sec().bpm = TL.clamp(v, 1, 600);
+      $('bpmRange').value = TL.clamp(Math.round(sec().bpm), 20, 600);
+      rebuild();
+    });
+    $('bpm').addEventListener('change', function () { this.value = round2(sec().bpm); });
+    $('bpmRange').addEventListener('input', function () {
+      sec().bpm = +this.value;
+      $('bpm').value = this.value;
+      rebuild();
+    });
+    $('num').addEventListener('change', function () {
+      var s = sec();
+      var n = TL.clamp(Math.round(+this.value || s.num), 1, 32);
+      this.value = n;
+      // Only redraw when the count really changed, so the blur that happens when you click a cell
+      // right after typing does not replace the cell under the mouse.
+      if (n === s.num && s.pattern.length === n) return;
+      s.num = n;
+      s.pattern = TL.cleanPattern(s.pattern, s.num);
+      renderGrid(); rebuild();
+    });
+    $('den').addEventListener('change', function () { sec().den = +this.value; rebuild(); });
+    $('bars').addEventListener('input', function () {
+      var v = parseInt(this.value, 10);
+      if (!(v >= 1)) return;
+      sec().bars = TL.clamp(v, 1, 999);
+      rebuild();
+    });
+    $('bars').addEventListener('change', function () { updateReadouts(); });
+    $('toEnd').addEventListener('change', function () {
+      var s = sec();
+      if (this.checked) s.toEnd = true;
+      else { s.bars = TL.clamp(S.tl.bars[S.sel], 1, 999); s.toEnd = false; }
+      rebuild();
+    });
+    $('offsetMs').addEventListener('input', function () {
+      var v = parseFloat(this.value);
+      if (!isFinite(v)) return;
+      sec().offsetSec = TL.clamp(v / 1000, -600, 600);
+      rebuild();
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-nudge]'), function (b) {
+      b.addEventListener('click', function () {
+        var s = sec();
+        s.offsetSec = TL.clamp(s.offsetSec + (+b.getAttribute('data-nudge')) / 1000, -600, 600);
+        $('offsetMs').value = round1(s.offsetSec * 1000);
+        rebuild();
+      });
+    });
+    $('alignPrev').addEventListener('click', function () {
+      var i = S.sel, s = sec();
+      s.offsetSec = 0;
+      $('offsetMs').value = 0;
+      rebuild();
+      setMsg('Section ' + (i + 1) + ' now starts at ' + fmtTime(S.tl.starts[i]) + (i === 0 ? ' (start of the song).' : ', right after the previous bar.'), 'ok');
+    });
+    $('alignPlayhead').addEventListener('click', function () {
+      var i = S.sel, s = sec(), pos = A.currentPos();
+      var base = i === 0 ? 0 : S.tl.ends[i - 1];
+      s.offsetSec = TL.clamp(pos - base, -600, 600);
+      $('offsetMs').value = round1(s.offsetSec * 1000);
+      rebuild();
+      setMsg('Section ' + (i + 1) + ' now starts at ' + fmtTime(S.tl.starts[i]) + '.', 'ok');
+    });
+
+    // tap tempo (taps are quarter notes)
+    var taps = [];
+    $('tap').addEventListener('click', function () {
+      var now = performance.now();
+      if (taps.length && now - taps[taps.length - 1] > 2000) taps = [];
+      taps.push(now);
+      if (taps.length > 8) taps.shift();
+      if (taps.length >= 2) {
+        var avg = (taps[taps.length - 1] - taps[0]) / (taps.length - 1);
+        sec().bpm = TL.clamp(Math.round(60000 / avg * 100) / 100, 1, 600);
+        $('bpm').value = round2(sec().bpm);
+        $('bpmRange').value = TL.clamp(Math.round(sec().bpm), 20, 600);
+        rebuild();
+      }
+    });
+
+    // pattern buttons
+    $('applyGroups').addEventListener('click', function () {
+      var parts = $('groups').value.split(/[^0-9]+/).filter(Boolean).map(Number).filter(function (n) { return n > 0; });
+      if (!parts.length) return;
+      var total = parts.reduce(function (a, b) { return a + b; }, 0);
+      if (total > 32) { setMsg('The groups add up to ' + total + ' beats; the maximum is 32.', 'err'); return; }
+      var s = sec(), pat = [];
+      parts.forEach(function (g) { for (var i = 0; i < g; i++) pat.push(i === 0 ? ['high'] : ['low']); });
+      s.num = total; s.pattern = pat;
+      $('num').value = total;
+      renderGrid(); rebuild();
+    });
+    $('allLow').addEventListener('click', function () {
+      var s = sec(); s.pattern = s.pattern.map(function () { return ['low']; });
+      renderGrid(); rebuild();
+    });
+    $('resetPattern').addEventListener('click', function () {
+      var s = sec(); s.pattern = s.pattern.map(function (_, i) { return TL.defaultBeat(i); });
+      renderGrid(); rebuild();
+    });
+    $('clearPattern').addEventListener('click', function () {
+      var s = sec(); s.pattern = s.pattern.map(function () { return []; });
+      renderGrid(); rebuild();
+    });
+
+    // keyboard: Space = play/pause, Home = stop
+    document.addEventListener('keydown', function (e) {
+      var tag = document.activeElement && document.activeElement.tagName;
+      if (/INPUT|SELECT|TEXTAREA/.test(tag)) return;
+      if (e.code === 'Space') { e.preventDefault(); A.toggle(); }
+      else if (e.code === 'Home') { e.preventDefault(); A.stop(); }
+      else if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        stepBeat(e.code === 'ArrowRight' ? 1 : -1);
+      }
+    });
+    // Buttons and toggles give focus back so Space keeps controlling playback.
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest && e.target.closest('button');
+      if (b) b.blur();
+    });
+    document.addEventListener('change', function (e) {
+      var t = e.target;
+      if (t.type === 'checkbox' || t.type === 'range' || t.tagName === 'SELECT') t.blur();
+    });
+  }
+
+  // ---------- start ----------
+  loadLocal();
+  S.tl = TL.compute(S.project, 0);
+  W.init($('wfScroll'), $('wfSpacer'), $('wfCanvas'));
+  wire();
+  syncSettingsUI();
+  renderEditor();
+  rebuild();
+  A.playhead = -S.tl.lead;
+  A.onState();
+  updateSongInfo(null);
+  W.fit();
+  A.onFrame(A.playhead);
+})(typeof window !== 'undefined' ? window : globalThis);

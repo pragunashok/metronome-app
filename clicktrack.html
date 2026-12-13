@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Click Track Builder</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="app">
+
+  <header class="top">
+    <h1>Click Track Builder</h1>
+    <a href="index.html" class="navlink">&larr; Back to metronome</a>
+    <div class="toolbar">
+      <button id="btnLoadSong">Load song…</button>
+      <button id="btnOpenProj">Open project…</button>
+      <button id="btnSaveProj">Save project (.json)</button>
+      <label class="inline" title="Stores the song inside the project file so it opens ready to use (file gets larger)"><input type="checkbox" id="embedSong" checked> include song</label>
+      <span class="sep"></span>
+      <label class="inline">Bitrate
+        <select id="kbps"><option>128</option><option selected>192</option><option>256</option><option>320</option></select> kbps
+      </label>
+      <button id="btnExport" class="accent">Export MP3 (click L / song R)</button>
+      <input type="file" id="songFile" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a" hidden>
+      <input type="file" id="projFile" accept=".json,application/json" hidden>
+    </div>
+  </header>
+  <div class="hint" id="songInfo"></div>
+  <div class="progress-row" id="exportRow" hidden><progress id="exportProg" max="100" value="0"></progress><span class="hint" id="exportMsg"></span></div>
+  <div class="msg" id="msg" hidden></div>
+
+  <!-- Transport + waveform -->
+  <section class="panel">
+    <div class="row">
+      <button id="btnStop" title="Stop and go to the start">⏹ Stop</button>
+      <button id="btnPlay" class="primary">▶ Play</button>
+      <span class="time" id="timeDisp">0:00.000</span>
+      <span class="hint" id="posDisp" style="margin:0"></span>
+      <span class="sep"></span>
+      <label class="inline"><input type="checkbox" id="loopSec"> Loop selected section</label>
+      <label class="inline"><input type="checkbox" id="follow" checked> Follow playhead</label>
+      <label class="inline" title="On: the highlighted section changes to match the part of the song being played. Off: it stays on the section you picked."><input type="checkbox" id="selFollow" checked> Highlighted section follows playback</label>
+      <span class="sep"></span>
+      <button id="zoomOut" title="Zoom out">−</button>
+      <button id="zoomIn" title="Zoom in">+</button>
+      <button id="zoomFit">Fit</button>
+    </div>
+    <div class="wf-scroll" id="wfScroll"><div class="wf-spacer" id="wfSpacer"></div><canvas id="wfCanvas"></canvas></div>
+    <div class="hint">Click the waveform to move the playhead and select that section. Ctrl + mouse wheel zooms, Shift + wheel scrolls. Space plays and pauses.</div>
+    <div class="mixrow">
+      <label class="inline">Click <input type="range" id="clickVol" class="short" min="0" max="100"></label>
+      <label class="inline"><input type="checkbox" id="muteClick"> mute click</label>
+      <label class="inline">Song <input type="range" id="songVol" class="short" min="0" max="100"></label>
+      <label class="inline"><input type="checkbox" id="muteSong"> mute song</label>
+      <label class="inline"><input type="checkbox" id="splitPrev"> preview as exported (click left, song right)</label>
+      <span class="sep"></span>
+      <label class="inline">Count-in
+        <select id="countIn"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>8</option></select> bars
+      </label>
+    </div>
+  </section>
+
+  <!-- Sections -->
+  <section class="panel">
+    <div class="row between">
+      <h2>Sections</h2>
+      <div class="row tight">
+        <button id="secAdd">+ Add section at end</button>
+        <button id="secDup">Duplicate</button>
+        <button id="secDel" class="danger">Delete</button>
+        <span class="sep"></span>
+        <label class="inline">Split at bar <input type="number" id="splitBar" min="1" max="998" value="1"></label>
+        <button id="splitHere" title="Fill in the bar nearest to the playhead">At playhead</button>
+        <button id="splitGo">Split</button>
+      </div>
+    </div>
+    <div class="chips" id="chips"></div>
+    <div class="hint">Each section has its own tempo, time signature, offset and click pattern. To change tempo or shift the grid part-way through the song, split a section at a bar and edit the new one.</div>
+  </section>
+
+  <!-- Section editor -->
+  <section class="panel" id="editor">
+    <div class="row between">
+      <h2 id="edTitle">Section 1</h2>
+      <span class="hint" id="edRange" style="margin:0"></span>
+    </div>
+
+    <div class="row" style="margin-top:10px">
+      <div>
+        <label for="bpm">Tempo (BPM, quarter notes)</label>
+        <input type="number" id="bpm" class="bpm-big" min="1" max="600" step="0.01">
+      </div>
+      <div class="grow">
+        <label for="bpmRange">Slider</label>
+        <input type="range" id="bpmRange" min="20" max="600" step="1">
+      </div>
+      <button id="tap">Tap tempo</button>
+    </div>
+    <div class="hint" id="rate"></div>
+
+    <div class="row" style="margin-top:12px">
+      <div>
+        <label>Time signature</label>
+        <div class="tsig">
+          <input type="number" id="num" min="1" max="32">
+          <span>/</span>
+          <select id="den"><option>1</option><option>2</option><option>4</option><option>8</option><option>16</option></select>
+        </div>
+      </div>
+      <div>
+        <label for="bars">Bars</label>
+        <div class="row tight">
+          <input type="number" id="bars" min="1" max="999">
+          <label class="inline" id="toEndWrap"><input type="checkbox" id="toEnd"> to end of song</label>
+        </div>
+      </div>
+      <div>
+        <label for="offsetMs" id="offsetLabel">Offset before this section (ms)</label>
+        <div class="row tight">
+          <input type="number" id="offsetMs" step="0.1">
+          <span class="nudges row tight">
+            <button data-nudge="-100">−100</button><button data-nudge="-10">−10</button><button data-nudge="-1">−1</button>
+            <button data-nudge="1">+1</button><button data-nudge="10">+10</button><button data-nudge="100">+100</button>
+          </span>
+          <button id="alignPrev" title="Set the offset to 0 so this section starts exactly where the previous section's last bar ends">Align to after previous bar</button>
+          <button id="alignPlayhead" title="Set the offset so this section's first beat lands exactly on the playhead">Align start to playhead</button>
+        </div>
+      </div>
+    </div>
+    <div class="hint" id="offsetHint"></div>
+
+    <div class="row" style="margin-top:12px">
+      <div>
+        <label for="groups">Quick pattern by groups (e.g. 3,3,3,2,2)</label>
+        <div class="row tight">
+          <input type="text" id="groups" placeholder="3,3,3,2,2">
+          <button id="applyGroups">Apply</button>
+        </div>
+      </div>
+      <button id="allLow">All low</button>
+      <button id="resetPattern">Reset pattern</button>
+      <button id="clearPattern">Clear pattern</button>
+    </div>
+
+    <div class="grid-wrap">
+      <div class="rowlabels">
+        <div class="corner"></div>
+        <div class="rl">A</div>
+        <div class="rl">B</div>
+        <div class="rl">C</div>
+      </div>
+      <div class="cols" id="beats"></div>
+    </div>
+    <div class="legend">
+      <span><i style="background:var(--high)"></i>A = High</span>
+      <span><i style="background:var(--medium)"></i>B = Medium</span>
+      <span><i style="background:var(--low)"></i>C = Low</span>
+      <span>No cell selected = silent beat</span>
+    </div>
+    <div class="hint" style="text-align:center">Click a cell to turn that sound on for the beat, click again to turn it off. Several sounds can be on at once. Tempo is in quarter notes per minute; the click follows the bottom number of the time signature (x/8 clicks twice as fast as x/4).</div>
+  </section>
+
+  <div class="hint">Your project is remembered in this browser. Use "Save project" to keep a copy you can re-open later with "Open project", With "include song" ticked the song travels inside the file; otherwise attach the same song again with "Load song".</div>
+</div>
+
+<script src="js/vendor/lame.min.js"></script>
+<script src="js/timeline.js"></script>
+<script src="js/clicksynth.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/waveform.js"></script>
+<script src="js/io.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
