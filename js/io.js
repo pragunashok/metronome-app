@@ -53,7 +53,7 @@
       app: APP_ID,
       version: 1,
       song: songObj,
-      settings: { countInBars: p.countInBars, clickVolume: p.clickVolume, songVolume: p.songVolume },
+      settings: { countInBars: p.countInBars, clickVolume: p.clickVolume, songVolume: p.songVolume, speed: p.speed || 1 },
       sections: p.sections.map(function (s) {
         return { bars: s.bars, toEnd: s.toEnd, bpm: s.bpm, num: s.num, den: s.den, offsetSec: s.offsetSec, pattern: s.pattern };
       })
@@ -112,9 +112,10 @@
   // Renders click (left) and song (right) into two sample arrays.
   IO.renderChannels = function (sr) {
     var S = CT.state, A = CT.audio, tl = S.tl, p = S.project;
-    var lead = tl.lead;
+    var rate = A.speed || 1;                       // everything is rendered in real (sped-up/slowed) time
+    var lead = tl.lead / rate;
     var song = A.song;
-    var totalSec = song ? lead + song.duration : lead + tl.lastTime + 1;
+    var totalSec = song ? lead + song.duration / rate : lead + (tl.lastTime + 1) / rate;
     var N = Math.ceil(totalSec * sr);
     var left = new Float32Array(N), right = new Float32Array(N);
 
@@ -122,8 +123,8 @@
     for (i = 0; i < tl.events.length; i++) {
       ev = tl.events[i];
       if (!ev.kinds.length) continue;
-      var smp = CT.synth.get(ev.kinds, CT.tl.clickDur(tl, ev), sr);
-      var start = Math.round((ev.time + lead) * sr);
+      var smp = CT.synth.get(ev.kinds, CT.tl.clickDur(tl, ev, rate), sr);
+      var start = Math.round((ev.time / rate + lead) * sr);
       n = Math.min(smp.length, N - start);
       for (var k = 0; k < n; k++) left[start + k] += smp[k];
     }
@@ -131,7 +132,9 @@
     for (i = 0; i < N; i++) { var v = left[i] * cv; left[i] = v > 1 ? 1 : v < -1 ? -1 : v; }
 
     if (song) {
-      var buf = song.buffer, nch = buf.numberOfChannels, off = Math.round(lead * sr);
+      var buf = A.activeBuffer();
+      if (!buf) throw new Error('The song has not been prepared for this speed yet.');
+      var nch = buf.numberOfChannels, off = Math.round(lead * sr);
       var chans = [];
       for (var c = 0; c < nch; c++) chans.push(buf.getChannelData(c));
       var sv = p.songVolume / nch;

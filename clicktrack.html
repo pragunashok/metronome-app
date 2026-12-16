@@ -58,6 +58,13 @@
       <label class="inline">Count-in
         <select id="countIn"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>8</option></select> bars
       </label>
+      <span class="sep"></span>
+      <label class="inline" title="Plays the song and the click faster or slower. The song keeps its pitch. Also applies to the exported MP3.">Speed
+        <input type="range" id="speedRange" class="short" min="0.5" max="2" step="0.01" value="1">
+        <input type="number" id="speedNum" min="0.5" max="2" step="0.01" value="1.00" style="width:5em"> ×
+      </label>
+      <button id="speedReset" title="Back to 1.00×">1×</button>
+      <span class="hint" id="speedMsg" style="margin:0"></span>
     </div>
   </section>
 
@@ -167,6 +174,7 @@
 <script src="js/vendor/lame.min.js"></script>
 <script src="js/timeline.js"></script>
 <script src="js/clicksynth.js"></script>
+<script src="js/stretch.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/waveform.js"></script>
 <script src="js/io.js"></script>

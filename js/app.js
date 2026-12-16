@@ -226,6 +226,7 @@
     A.loadSong(file).then(function () {
       var cmp = IO.compareSong(before, A.song);
       S.songRef = songRef();
+      requestSpeed(S.project.speed || 1);
       rebuild();
       A.playhead = -S.tl.lead;
       A.onFrame(A.playhead);
@@ -237,8 +238,37 @@
     });
   }
 
+  // ---------- speed ----------
+  var speedToken = 0, speedResume = false;
+  function showSpeed(v) { $('speedRange').value = v; $('speedNum').value = (+v).toFixed(2); }
+  function requestSpeed(v) {
+    v = TL.clamp(Math.round((+v || 1) * 1000) / 1000, 0.5, 2);
+    S.project.speed = v;
+    showSpeed(v);
+    saveLocal();
+    var tok = ++speedToken;
+    if (A.playing) speedResume = true;
+    var needs = !!A.song && v !== 1;
+    if (needs) { $('btnPlay').disabled = true; $('btnExport').disabled = true; $('speedMsg').textContent = 'Preparing song at ' + v.toFixed(2) + '×…'; }
+    return A.setSpeed(v, function (p) {
+      if (tok === speedToken) $('speedMsg').textContent = 'Preparing song at ' + v.toFixed(2) + '×… ' + Math.round(p * 100) + '%';
+    }).then(function (done) {
+      if (tok !== speedToken) return;               // a newer request replaced this one
+      if (A.speed !== done) A.commitSpeed(done, speedResume);
+      speedResume = false;
+      $('btnPlay').disabled = false; $('btnExport').disabled = false;
+      $('speedMsg').textContent = '';
+    }).catch(function (e) {
+      if (tok !== speedToken) return;
+      $('btnPlay').disabled = false; $('btnExport').disabled = false;
+      $('speedMsg').textContent = '';
+      setMsg('Could not change the speed: ' + (e && e.message ? e.message : e), 'err');
+    });
+  }
+
   function syncSettingsUI() {
     var p = S.project;
+    requestSpeed(p.speed || 1);
     $('clickVol').value = Math.round(p.clickVolume * 100);
     $('songVol').value = Math.round(p.songVolume * 100);
     $('countIn').value = String(p.countInBars);
@@ -327,6 +357,14 @@
       selFollow = this.checked;
       try { root.localStorage.setItem(SEL_KEY, selFollow ? '1' : '0'); } catch (e) { /* ignore */ }
     });
+    $('speedRange').addEventListener('input', function () { $('speedNum').value = (+this.value).toFixed(2); });
+    $('speedRange').addEventListener('change', function () { requestSpeed(+this.value); });
+    $('speedNum').addEventListener('change', function () {
+      var v = parseFloat(this.value);
+      if (!isFinite(v)) { showSpeed(S.project.speed || 1); return; }
+      requestSpeed(v);
+    });
+    $('speedReset').addEventListener('click', function () { requestSpeed(1); });
     $('follow').addEventListener('change', function () { W.follow = this.checked; });
     $('loopSec').addEventListener('change', function () { A.loopOn = this.checked; if (A.playing) A.restart(); });
 

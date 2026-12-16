@@ -14,11 +14,13 @@
     muteClick: false, muteSong: false,
     splitPreview: false,   // preview as exported: click left, song right
     loopOn: false,
+    speed: 1,              // applied speed multiplier (song buffer already stretched to match)
     onFrame: null, onState: null
   };
 
   var clickGain, songGain, clickPan, songPan;
   var songSrc = null;
+  var stretchCache = {};          // speed key -> stretched AudioBuffer of the current song
   var nodes = [];                 // scheduled click nodes { s, when }
   var bufCache = {};
   var t0 = 0, p0 = 0;             // context time / song time at the start of the current run
@@ -58,6 +60,7 @@
     return file.arrayBuffer().then(function (ab) {
       return CT.io.hashBuffer(ab).then(function (hash) {
         return decode(ab.slice(0)).then(function (buf) {
+          stretchCache = {}; A.speed = 1;
           A.song = {
             name: file.name, size: file.size, hash: hash, bytes: ab, type: file.type || '',
             buffer: buf, duration: buf.duration, peaks: CT.wave.computePeaks(buf)
@@ -74,6 +77,45 @@
     return tl.events.length ? tl.lastTime + 0.6 : 0;
   };
 
+  function skey(v) { return (Math.round(v * 1000) / 1000).toFixed(3); }
+
+  // Buffer that is actually played at the applied speed (null if it has not been computed yet).
+  A.activeBuffer = function () {
+    if (!A.song) return null;
+    if (A.speed === 1) return A.song.buffer;
+    return stretchCache[skey(A.speed)] || null;
+  };
+
+  // Applies a new speed. Resolves when audio is ready (song stretched, if there is one).
+  // onProgress(0..1) is called while stretching. Resolves to the speed that is now applied.
+  A.setSpeed = function (v, onProgress) {
+    v = Math.min(2, Math.max(0.5, Math.round(v * 1000) / 1000));
+    var wasPlaying = A.playing, pos = A.currentPos();
+    if (!A.song || v === 1 || stretchCache[skey(v)]) {
+      if (wasPlaying) halt();
+      A.playhead = pos;
+      A.speed = v;
+      if (wasPlaying) A.start(); else if (A.onFrame) A.onFrame(A.playhead);
+      return Promise.resolve(v);
+    }
+    A.ensure();
+    if (wasPlaying) { A.playhead = pos; halt(); if (A.onState) A.onState(); }
+    var song = A.song, key = skey(v);
+    return CT.stretch.buffer(A.ctx, song.buffer, v, onProgress).then(function (nb) {
+      if (A.song !== song) return A.speed;            // another song was loaded meanwhile
+      var keys = Object.keys(stretchCache);
+      if (keys.length >= 3) delete stretchCache[keys[0]];
+      stretchCache[key] = nb;
+      return v;
+    });
+  };
+
+  // Makes the already-computed speed take effect and resumes playback if needed.
+  A.commitSpeed = function (v, resume) {
+    A.speed = v;
+    if (resume) A.start(); else if (A.onFrame) A.onFrame(A.playhead);
+  };
+
   function clickBuffer(kinds, dur) {
     var key = kinds.join('+') + '|' + Math.round(dur * 1000);
     if (!bufCache[key]) {
@@ -88,7 +130,7 @@
   function scheduleClick(ev, when) {
     if (!ev.kinds.length) return;
     var s = A.ctx.createBufferSource();
-    s.buffer = clickBuffer(ev.kinds, CT.tl.clickDur(CT.state.tl, ev));
+    s.buffer = clickBuffer(ev.kinds, CT.tl.clickDur(CT.state.tl, ev, A.speed));
     s.connect(clickGain);
     s.start(when);
     nodes.push({ s: s, when: when });
@@ -113,7 +155,7 @@
 
   A.currentPos = function () {
     if (!A.playing) return A.playhead;
-    var el = A.ctx.currentTime - t0;
+    var el = (A.ctx.currentTime - t0) * A.speed;
     if (el < 0) return p0;
     if (!loopRange) return p0 + el;
     var len = loopRange.end - loopRange.start, first = loopRange.end - p0;
@@ -128,17 +170,17 @@
   function startSong(p, startCtx) {
     stopSong();
     if (!A.song) return;
-    var buf = A.song.buffer;
-    if (p >= buf.duration) return;
+    var buf = A.activeBuffer(), r = A.speed;
+    if (!buf || p >= A.song.duration) return;
     var src = A.ctx.createBufferSource();
     src.buffer = buf;
     src.connect(songGain);
-    var at = startCtx, off = p;
-    if (p < 0) { at = startCtx - p; off = 0; }
+    var at = startCtx, off = p / r;
+    if (p < 0) { at = startCtx - p / r; off = 0; }
     if (loopRange) {
       src.loop = true;
-      src.loopStart = Math.max(0, loopRange.start);
-      src.loopEnd = Math.min(buf.duration, loopRange.end);
+      src.loopStart = Math.max(0, loopRange.start) / r;
+      src.loopEnd = Math.min(A.song.duration, loopRange.end) / r;
     }
     src.start(at, off);
     songSrc = src;
@@ -154,14 +196,14 @@
     var ev = CT.state.tl.events, now = A.ctx.currentTime;
     for (;;) {
       if (idx < ev.length && (!loopRange || ev[idx].time < loopRange.end - 1e-9)) {
-        var when = passBase + (ev[idx].time - passStartSong);
+        var when = passBase + (ev[idx].time - passStartSong) / A.speed;
         if (when > now + AHEAD) break;
         if (when >= now - 0.005) scheduleClick(ev[idx], Math.max(when, now));
         idx++;
         continue;
       }
       if (!loopRange) break;
-      var passEnd = passBase + (loopRange.end - passStartSong);
+      var passEnd = passBase + (loopRange.end - passStartSong) / A.speed;
       if (passEnd > now + AHEAD) break;
       passBase = passEnd;
       passStartSong = loopRange.start;
@@ -197,6 +239,7 @@
   A.start = function () {
     A.ensure();
     if (A.playing) return;
+    if (A.song && !A.activeBuffer()) return;       // song still being prepared for this speed
     var tl = CT.state.tl;
     var p = A.playhead;
     loopRange = A.loopOn ? A.loopRangeFor(CT.state.sel) : null;
@@ -257,8 +300,8 @@
       if (!nr || pos < nr.start || pos >= nr.end) { A.playhead = nr ? nr.start : pos; halt(); A.start(); return; }
       loopRange = nr;
       if (songSrc) {
-        songSrc.loopStart = Math.max(0, nr.start);
-        songSrc.loopEnd = A.song ? Math.min(A.song.buffer.duration, nr.end) : nr.end;
+        songSrc.loopStart = Math.max(0, nr.start) / A.speed;
+        songSrc.loopEnd = (A.song ? Math.min(A.song.duration, nr.end) : nr.end) / A.speed;
       }
     }
     p0 = pos; t0 = now; passBase = now; passStartSong = pos;

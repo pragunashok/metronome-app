@@ -61,6 +61,7 @@
       countInBars: 0,
       clickVolume: 0.8,
       songVolume: 1,
+      speed: 1,
       sections: [normalizeSection({ toEnd: true })]
     };
   }
@@ -73,6 +74,7 @@
     return {
       countInBars: clamp(Math.round(+st.countInBars || 0), 0, 16),
       clickVolume: isFinite(+st.clickVolume) && st.clickVolume !== undefined ? clamp(+st.clickVolume, 0, 1) : 0.8,
+      speed: isFinite(+st.speed) && +st.speed > 0 ? clamp(Math.round(+st.speed * 1000) / 1000, 0.5, 2) : 1,
       songVolume: isFinite(+st.songVolume) && st.songVolume !== undefined ? clamp(+st.songVolume, 0, 1) : 1,
       sections: secs
     };
@@ -158,8 +160,8 @@
   }
 
   // Length in seconds of the sound for one click, shared by preview and export.
-  function clickDur(tl, ev) {
-    var cs = tl.clickSecs[ev.section < 0 ? 0 : ev.section];
+  function clickDur(tl, ev, speed) {
+    var cs = tl.clickSecs[ev.section < 0 ? 0 : ev.section] / (speed || 1);   // real seconds between clicks
     return Math.min(0.04, cs * 0.7);
   }
 
