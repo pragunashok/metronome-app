@@ -1,0 +1,122 @@
+MUSIC PROJECT CONTEXT (compiled 19 Dec 2026)
+Owner: Pragun, Bangalore, India. Prices in INR. Treat all prices as approximate.
+
+=====================================================================
+1. WHO / WHAT
+=====================================================================
+- Pragun plays guitar (electric, plus some acoustic), manages the band "Fort in Flames", and handles its audio/tech planning.
+- He is learning bansuri/flute to complement his guitar playing and for future composing.
+- Practical, budget-conscious, DIY style. Wants concrete product suggestions with Indian pricing, and corrects assumptions quickly. Don't assume gear he hasn't said he owns.
+
+=====================================================================
+2. BAND: FORT IN FLAMES
+=====================================================================
+- Full lineup: 2 guitars, 1 bass, 1 electric drum kit, 1 keyboard, 2 vocalists (6-7 people at max capacity).
+- Past gigs used a wired IEM setup driven from an Audacity project (click/backing track playback).
+- Live-rig goals:
+  * Click track plus vocal cues for each song, heard only in IEMs (not the PA).
+  * Backing track to the PA/FOH only.
+  * One laptop giving two separate, synced outputs: click -> IEMs, backing -> PA.
+  * Per-member IEM mixes are nice to have; compromise on independent mixes is acceptable.
+- Pragun also built a custom HTML metronome / click-track app for the band's IEM click tracks (kept in D:/Code/metronome-app).
+- Bandmates (details in memory, not repeated here): Aaditya, Ansh, Madhav, Rohit, Yashas.
+
+=====================================================================
+3. GEAR HE OWNS / USES (confirmed)
+=====================================================================
+- Palco guitar amp (has a "line out" jack; he records via it or via an audio interface).
+- Zoom G1X Four (guitar processor). He plans to run guitar through it into a small portable speaker.
+- Audio Array AI-04 HD 2x2 Gen 3 audio interface.
+  * Needs a USB-C DATA cable (the thin one was charge-only). Had a Windows Code 10 driver error, now fixed.
+  * Records in Audacity. Mono vs stereo: with only input 1L plugged in, stereo recording just duplicates the signal. Stereo needs both 1L and 2R fed.
+- Behringer P2 personal IEM amp (discussed for wired IEM feeds); 5-way splitter idea for feeding IEMs from the main mix.
+- Several PVC bansuri flutes. Notes: C-natural flute plays slightly flat; E and F-natural flutes play sharp (about 40-50 cents sharp on one set). He checks with an electric tuner.
+- Old Amazon Echo Dot (spherical, 4 buttons): output-only 3.5 mm jack, so it cannot be used as an aux-in speaker.
+- DJI Osmo Action 4 (uses a 256 GB SD card; format in-camera) and two iPhone 11s for filming band/drum videos.
+- NOT owned: a NUX MG-30 (a friend's), and no mixer yet (planning to buy one).
+- Previously owned a NUX GP1 headphone amp and a boAt Stone 200.
+
+=====================================================================
+4. JAM ROOM PROJECT (main active project)
+=====================================================================
+Room: about 4 x 4 m bedroom converted to a jam room in a 4BHK house in Bangalore.
+Two PA scenarios considered:
+  A) All 6 instruments into one mixer and out the PA.
+  B) Only 2 guitars + bass through the PA (drums/keys/vocals handled separately).
+
+Speakers:
+- Budget: about INR 20,000 for the PAIR. 10" options are out of budget; 6.5" and 8" were suggested. 6.5" was judged marginal but possible.
+- Ahuja ASX-312BT wall speaker was discussed ("BT" there means built-in transformer, not Bluetooth).
+- Asked about used gear in Bangalore.
+- Bare drivers (no cabinet, 2 terminals) were discussed; needs an enclosure plus a power amp.
+
+Mixer vs interface decision:
+- Wanted mixer with: 10+ inputs, laptop recording of the mix, stereo main out, separate IEM feed (click not on main); nice to have: independent IEM/main mixes, per-channel DAW tracking.
+- Compared Behringer XR18 (mixer + interface in one) and Soundcraft Signature 12MTK (and what is given up with it).
+- Maximum-load needs:
+  * Inputs: e-drum kit, 2 guitars, bass, 2 vocals, keys (mono now, dual keys in future), click track (IEM only), stereo backing track (main only).
+  * Outputs: PA L/R, IEM feeds for 6 members, laptop (Ableton) recording each track separately.
+  * Spec numbers: recommended about 12 inputs total (not a sum of sub-rows).
+- Focusrite options reviewed: Scarlett 8i6 is too small, has S/PDIF only (no ADAT), so an ADAT extender can't be attached. Scarlett 16i16 seems logical but costs about INR 48,000, stretching the budget.
+- Non-Focusrite alternatives compared. Current lean: Behringer UMC1820 now, adding an ADA8200 later for dual keys.
+  * UMC1820: 483 x 130 x 46 mm, 1.8 kg, 12 V external PSU, 8 combo inputs, 10 line outputs, ADAT + S/PDIF.
+
+Door soundproofing for the jam room (step 1 = rubber seals; step 2 later = add mass):
+- Door: normal painted white wooden bedroom door, about 28-30 mm thick, wood type unknown.
+- Measured gaps with door closed: left/latch side 3-3.5 mm; right/hinge side 2-2.5 mm; top 4.5-5 mm; bottom 4-4.5 mm.
+- Plan:
+  * Top and latch side: self-adhesive EPDM D-profile (about 9 x 6 mm, rated 3-6 mm gaps), roughly INR 35-65 per metre.
+  * Hinge side: thinner strip (for example 2 mm E-type EPDM, about INR 155/m) so the door still latches.
+  * Bottom: surface-mounted automatic drop-down seal (about INR 800-1,500) or a sweep (INR 150-600). Check the listed door-thickness range (many say 30-40 mm).
+  * Install: paper test, clean stop with isopropyl alcohol, stick strip to the frame stop, no stretching, check latching, retest, fit bottom seal last.
+  * Expected: perimeter seals about 3-6 dB, drop seal about 4-8 dB. A loud drum kit will still leak; ventilation needed.
+- Still to do: confirm door dimensions and whether the frame has a stop; then add mass (second plywood/MDF layer, damping compound, solid-core check). Acoustic foam does not block sound.
+
+=====================================================================
+5. PORTABLE / PRACTICE GEAR
+=====================================================================
+- Small solo/1-on-1 jam speaker: needs a 3.5 mm aux in, optional battery, pocket-sized. Compared boAt Stone 200 Pro / 190 / 193 / 120. Use: electric guitar via Zoom G1X Four, covers with one singer in a normal bedroom, recorded on an iPhone. Main question was whether the Stone 190 is loud enough.
+- Bass player practice amp: compared NUX GP1 vs Joyo JA-03 and which Joyo JA variant suits a bassist.
+- Guitar tuner: clip-on tuners work on bass.
+
+=====================================================================
+6. STRINGS / SETUP KNOWLEDGE
+=====================================================================
+- Standard electric gauge sets discussed. He wants a 9-49 hybrid (not just 9-46 or 10-49).
+- A .052 string can be used for low E in standard tuning (heavier tension and a nut slot concern).
+- Bass: 5-string set on his 4-string bass using only the BEAD strings; the low B was much quieter than the rest (tension/scale/pickup-height issue).
+- Crackling electric guitar when moving: likely a loose jack/cable; his tech used contact cleaner spray.
+- Bass into guitar amp is generally OK at low volume but risky at high volume.
+- Splitting one guitar to two amps: ABY box. LED colours: A red, B green, Y yellow (indicate which output is active).
+
+=====================================================================
+7. FLUTE / BANSURI KNOWLEDGE (learning)
+=====================================================================
+- Each bansuri has one fundamental scale; you don't need one per song but players carry several (C/G/E etc.).
+- Naming: Indian naming (C natural) vs Western (G) differ by convention. His flute marked "C natural" gives G A B C D E F# with all holes covered; to get C D E F G A B you need a flute whose lowest fundamental is C in Western terms (check each seller's naming).
+- For notes B C# D E F# G A: a flute whose lowest note (all holes covered) is B.
+- Holding: bansuri is held to the right side (right-hand side of the body) with left hand on top holes.
+- Karan Katiyar (Bloodywood) plays an end-blown instrument (e.g. a fipple/whistle-style flute) rather than a side-blown bansuri.
+- Breath: only 15-20 seconds per breath; breathing exercises were suggested. The "straw" in the box is a cleaning or tuning accessory (PVC flute cleaning schedule discussed; a Q-tip was judged unsuitable).
+- Tuning PVC flutes: adjusting tuning by sanding/adding length or trimming; sharp notes call for lengthening the tube.
+- Mic placement for stage: place the mic off to the side of the embouchure (not directly in the airstream) to avoid wind/breath noise.
+- Soprano/tin whistle vs bansuri tone differences discussed.
+
+=====================================================================
+8. VIDEO / RECORDING NOTES
+=====================================================================
+- DJI Osmo Action 4 at 4K/60: roughly 256 GB card for 90 min. "SD card system format not supported" means format the card in-camera. Corrupted/"invalid" clips came from an interrupted recording and can be recovered.
+- DJI Mimo app resets zoom to 1.0x between takes; wants 1.3x preserved.
+- Two iPhone 11 multicam recording of the drummer; wants to sync/control both from one device.
+- Converting 30 fps footage to 50 fps causes duplicated/judder frames.
+- Drum shields reduce drum bleed into vocal/other mics and lower stage volume.
+- Palco amp "line out" appears as headphones in a laptop; prefer using the audio interface.
+
+=====================================================================
+9. OPEN QUESTIONS / NEXT STEPS
+=====================================================================
+- Finalise mixer vs interface (UMC1820 + ADA8200 later vs 16i16 vs XR18-style mixer).
+- Pick the PA speaker pair within INR 20,000 (new vs used in Bangalore).
+- Finish door soundproofing: buy seals, then add mass.
+- Wireless IEM options (Lekato MS-1 / MS-02 / MS-20 compared) or wired IEM via P2.
+- Keep working on flute tuning and breath control.

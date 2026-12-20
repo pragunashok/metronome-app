@@ -53,7 +53,8 @@
       app: APP_ID,
       version: 1,
       song: songObj,
-      settings: { countInBars: p.countInBars, clickVolume: p.clickVolume, songVolume: p.songVolume, speed: p.speed || 1 },
+      settings: { countInBars: p.countInBars, clickVolume: p.clickVolume, songVolume: p.songVolume, voiceVolume: p.voiceVolume, speed: p.speed || 1 },
+      cues: (p.cues || []).map(function (c) { return { bar: c.bar, label: c.label, lead: c.lead, style: c.style, custom: c.custom || undefined }; }),
       sections: p.sections.map(function (s) {
         return { bars: s.bars, toEnd: s.toEnd, bpm: s.bpm, num: s.num, den: s.den, offsetSec: s.offsetSec, pattern: s.pattern };
       })
@@ -128,8 +129,16 @@
       n = Math.min(smp.length, N - start);
       for (var k = 0; k < n; k++) left[start + k] += smp[k];
     }
-    var cv = p.clickVolume;
-    for (i = 0; i < N; i++) { var v = left[i] * cv; left[i] = v > 1 ? 1 : v < -1 ? -1 : v; }
+    var voice = new Float32Array(N);
+    CT.tl.voiceEvents(tl, p, rate, A.voiceDur).forEach(function (ve) {
+      var vb = A.voiceBuffers[ve.key];
+      if (!vb) return;
+      var vd = vb.getChannelData(0), vs = Math.round((ve.time / rate + lead) * sr);
+      var vn = Math.min(vd.length, N - vs);
+      for (var q2 = 0; q2 < vn; q2++) voice[vs + q2] += vd[q2];
+    });
+    var cv = p.clickVolume, vv = p.voiceVolume;
+    for (i = 0; i < N; i++) { var v = left[i] * cv + voice[i] * vv; left[i] = v > 1 ? 1 : v < -1 ? -1 : v; }
 
     if (song) {
       var buf = A.activeBuffer();
@@ -192,8 +201,11 @@
     if ([32000, 44100, 48000].indexOf(sr) < 0) {
       return Promise.reject(new Error('Audio engine sample rate is ' + sr + ' Hz; the MP3 encoder supports 32000, 44100 and 48000 Hz.'));
     }
-    var ch = IO.renderChannels(sr);
-    return IO.encodeMp3(ch, kbps, onProgress).then(function (blob) {
+    var ch;
+    return A.loadVoices().then(function () {
+      ch = IO.renderChannels(sr);
+      return IO.encodeMp3(ch, kbps, onProgress);
+    }).then(function (blob) {
       var base = safeName(A.song ? A.song.name : 'click track');
       download(blob, base + ' - click track.mp3');
       return { seconds: ch.seconds, bytes: blob.size };

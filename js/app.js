@@ -63,6 +63,7 @@
     if (S.sel >= S.project.sections.length) S.sel = S.project.sections.length - 1;
     A.resync();
     renderChips();
+    updateCueInfo();
     updateReadouts();
     W.refresh();
     saveLocal();
@@ -238,6 +239,178 @@
     });
   }
 
+  // ---------- voice cues ----------
+  function cueWordList() {
+    return Object.keys(CT.voiceClips || {}).filter(function (k) { return !/^\d+$/.test(k); });
+  }
+  function saveCues() { A.resync(); W.draw(); saveLocal(); }
+
+  function capWord(k) { return k.charAt(0).toUpperCase() + k.slice(1); }
+
+  function cueProblem(c) {
+    var p = TL.parseLabel(c.label, A.voiceKnown);
+    var tl = S.tl, total = TL.totalBars(tl);
+    if (c.bar > total) return 'Bar ' + c.bar + ' is past the end of the click track (' + total + ' bars).';
+    if (c.bar - 1 + (S.project.countInBars || 0) < 1) return 'Nothing plays before bar 1. Turn on a count-in to hear this cue.';
+    if (c.style === 'custom') return '';
+    if (c.style !== 'count' && p.unknown.length) return 'No voice clip for: ' + p.unknown.join(', ');
+    if (c.style !== 'count' && !p.keys.length) return 'Type a label (see the word list below).';
+    return '';
+  }
+
+  function updateCueInfo() {
+    var rows = $('cueList').children;
+    for (var i = 0; i < rows.length && i < S.project.cues.length; i++) {
+      var c = S.project.cues[i], t = TL.barStart(S.tl, c.bar);
+      rows[i].querySelector('.cuetime').textContent = t === null ? '—' : fmtTime(t);
+      var prob = cueProblem(c);
+      rows[i].querySelector('.cuewarn').textContent = prob;
+      rows[i].querySelector('.cuelabel').classList.toggle('bad', !!prob && c.style !== 'count');
+      if (c.style === 'custom') {
+        var sig = [];
+        for (var jj = 0; jj < c.lead; jj++) sig.push(TL.barBeatCount(S.tl, S.project, c.bar - c.lead + jj));
+        if (rows[i].dataset.sig !== sig.join(',') && !rows[i].contains(document.activeElement)) renderCueGrid(rows[i], c);
+      }
+    }
+    $('cueHint').textContent = S.project.cues.length
+      ? 'The bar number is where the part starts. The voice speaks in the bar(s) before it (type to combine words such as "Hit and Drop", or choose "custom count" to place each word on a beat yourself): the name on beat 1, then the counts. In fast bars some counts are skipped so words never overlap.'
+      : 'No cues yet. Move the playhead to where a new part starts (verse, chorus…) and press "Add cue at playhead".';
+    $('cueHint').textContent += ' Words available: ' + cueWordList().join(', ') + '. Combine them, e.g. "Hit and Drop".';
+  }
+
+  function renderCues() {
+    var box = $('cueList');
+    box.innerHTML = '';
+    S.project.cues.forEach(function (c, i) {
+      var row = document.createElement('div');
+      row.className = 'cuerow';
+      row.innerHTML =
+        '<label class="inline">Bar <input type="number" class="cuebar" min="1" max="9999"></label>' +
+        '<span class="cuetime"></span>' +
+        '<label class="inline cuesay">Say <input type="text" class="cuelabel" list="cueWords" maxlength="60"></label>' +
+        '<label class="inline">Lead-in <select class="cuelead"><option value="1">1 bar</option><option value="2">2 bars</option><option value="3">3 bars</option><option value="4">4 bars</option></select></label>' +
+        '<label class="inline"><select class="cuestyle"><option value="full">name + count</option><option value="name">name only</option><option value="count">count only</option><option value="custom">custom count</option></select></label>' +
+        '<button class="cueplay" title="Play from a bar before the lead-in">▶</button>' +
+        '<button class="cuedel danger" title="Delete this cue">✕</button>' +
+        '<span class="cuewarn"></span>' +
+        '<div class="cuegrid"></div>';
+      var q = function (s) { return row.querySelector(s); };
+      q('.cuebar').value = c.bar;
+      q('.cuelabel').value = c.label;
+      q('.cuelead').value = String(c.lead);
+      q('.cuestyle').value = c.style;
+      q('.cuebar').addEventListener('input', function () {
+        var v = parseInt(this.value, 10);
+        if (!(v >= 1)) return;
+        c.bar = TL.clamp(v, 1, 9999); updateCueInfo(); saveCues();
+      });
+      q('.cuebar').addEventListener('change', function () { this.value = c.bar; sortCues(); });
+      q('.cuelabel').addEventListener('input', function () { c.label = this.value; updateCueInfo(); saveCues(); });
+      // Typing: clear the box on focus so the browser's suggestion list shows every word, put the text back if nothing was chosen.
+      q('.cuelabel').addEventListener('focus', function () { this.dataset.old = this.value; this.value = ''; });
+      q('.cuelabel').addEventListener('blur', function () { if (this.value === '') this.value = c.label; });
+      q('.cuelead').addEventListener('change', function () {
+        c.lead = +this.value;
+        if (c.style === 'custom') fitCustomRows(c);
+        renderCueGrid(row, c); saveCues();
+      });
+      q('.cuestyle').addEventListener('change', function () {
+        var prev = c.style;
+        c.style = this.value;
+        if (c.style === 'custom' && !c.custom) c.custom = TL.prefillCustom(S.tl, S.project, Object.assign({}, c, { style: prev }));
+        if (c.style === 'custom') fitCustomRows(c);
+        renderCueGrid(row, c); updateCueInfo(); saveCues();
+      });
+      q('.cueplay').addEventListener('click', function () {
+        var t = TL.barStart(S.tl, Math.max(1, c.bar - c.lead - 1));
+        if (t === null) return;
+        A.pause();
+        A.playhead = t;
+        W.onSeek(t);
+        A.start();
+      });
+      q('.cuedel').addEventListener('click', function () {
+        S.project.cues.splice(S.project.cues.indexOf(c), 1);
+        renderCues(); saveCues();
+      });
+      box.appendChild(row);
+      renderCueGrid(row, c);
+    });
+    updateCueInfo();
+  }
+
+  // ----- custom count grid (one cell per beat; each cell is a dropdown with the word to speak) -----
+  function fitCustomRows(c) {
+    if (!c.custom) c.custom = [];
+    while (c.custom.length < c.lead) {
+      var j = c.custom.length, n = TL.barBeatCount(S.tl, S.project, c.bar - c.lead + j), row = [];
+      for (var b = 0; b < n; b++) row.push(b < 32 ? String(b + 1) : '');
+      c.custom.push(row);
+    }
+    c.custom.length = c.lead;
+  }
+
+  function cellWords() {
+    var nums = [];
+    for (var i = 1; i <= 32; i++) nums.push(String(i));
+    return cueWordList().concat(nums);
+  }
+
+  function renderCueGrid(row, c) {
+    var grid = row.querySelector('.cuegrid'), custom = c.style === 'custom';
+    row.classList.toggle('iscustom', custom);
+    grid.innerHTML = '';
+    if (!custom) { row.dataset.sig = ''; return; }
+    var words = cellWords(), sig = [];
+    for (var j = 0; j < c.lead; j++) {
+      (function (j) {
+        var g = c.bar - c.lead + j, n = TL.barBeatCount(S.tl, S.project, g);
+        sig.push(n);
+        var line = document.createElement('div');
+        line.className = 'cugrow';
+        var t = TL.barStart(S.tl, g);
+        line.innerHTML = '<span class="cugl">' + (g >= 1 ? 'Bar ' + g : 'Count-in') + (t === null ? '' : ' · ' + fmtTime(t)) + '</span><div class="cugcells"></div>';
+        var cells = line.querySelector('.cugcells');
+        var data = c.custom[j] || (c.custom[j] = []);
+        for (var b = 0; b < n; b++) {
+          (function (b) {
+            var cell = document.createElement('div');
+            cell.className = 'cugcell';
+            var sel = document.createElement('select');
+            sel.innerHTML = '<option value="">—</option>' + words.map(function (k) { return '<option value="' + k + '">' + capWord(k) + '</option>'; }).join('');
+            sel.value = data[b] || '';
+            cell.innerHTML = '<span class="cugbeat">' + (b + 1) + '</span>';
+            cell.appendChild(sel);
+            function paint() { cell.classList.toggle('on', !!sel.value); sel.title = sel.value ? capWord(sel.value) : 'Silent'; }
+            paint();
+            sel.addEventListener('change', function () {
+              while (data.length < n) data.push('');
+              data[b] = sel.value; paint(); saveCues();
+            });
+            cells.appendChild(cell);
+          })(b);
+        }
+        grid.appendChild(line);
+      })(j);
+    }
+    row.dataset.sig = sig.join(',');
+  }
+
+  function sortCues() {
+    S.project.cues.sort(function (a, b) { return a.bar - b.bar; });
+    renderCues(); saveCues();
+  }
+
+  function fillCueWords() {
+    var dl = $('cueWords');
+    dl.innerHTML = '';
+    cueWordList().forEach(function (k) {
+      var o = document.createElement('option');
+      o.value = capWord(k);
+      dl.appendChild(o);
+    });
+  }
+
   // ---------- speed ----------
   var speedToken = 0, speedResume = false;
   function showSpeed(v) { $('speedRange').value = v; $('speedNum').value = (+v).toFixed(2); }
@@ -270,6 +443,8 @@
     var p = S.project;
     requestSpeed(p.speed || 1);
     $('clickVol').value = Math.round(p.clickVolume * 100);
+    $('voiceVol').value = Math.round(p.voiceVolume * 100);
+    A.voiceVol = p.voiceVolume;
     $('songVol').value = Math.round(p.songVolume * 100);
     $('countIn').value = String(p.countInBars);
     A.clickVol = p.clickVolume; A.songVol = p.songVolume;
@@ -286,6 +461,7 @@
       return A.loadSong(r.songFile).then(function () { return r; });
     }).then(function (r) {
       S.project = r.project; S.songRef = r.songRef; S.sel = 0;
+      renderCues();
       syncSettingsUI();
       rebuild();
       renderEditor();
@@ -370,6 +546,36 @@
 
     $('clickVol').addEventListener('input', function () { S.project.clickVolume = this.value / 100; A.clickVol = S.project.clickVolume; A.applyVolumes(); saveLocal(); });
     $('songVol').addEventListener('input', function () { S.project.songVolume = this.value / 100; A.songVol = S.project.songVolume; A.applyVolumes(); saveLocal(); });
+    // Collapsible panels: the arrow button hides everything but the title; the state is remembered.
+    function makeCollapsible(panelId, btnId, key, name) {
+      var panel = $(panelId), btn = $(btnId);
+      function set(c) {
+        panel.classList.toggle('collapsed', c);
+        btn.innerHTML = c ? '&#9656;' : '&#9662;';
+        btn.setAttribute('aria-expanded', c ? 'false' : 'true');
+        btn.title = (c ? 'Expand ' : 'Collapse ') + name;
+      }
+      try { set(root.localStorage.getItem(key) === '1'); } catch (e) { /* ignore */ }
+      btn.addEventListener('click', function () {
+        var c = !panel.classList.contains('collapsed');
+        set(c);
+        try { root.localStorage.setItem(key, c ? '1' : '0'); } catch (e) { /* ignore */ }
+      });
+    }
+    makeCollapsible('secPanel', 'secToggle', 'clicktrack-sections-collapsed', 'the Sections panel');
+    makeCollapsible('editor', 'edToggle', 'clicktrack-editor-collapsed', 'the section editor');
+    makeCollapsible('cuePanel', 'cueToggle', 'clicktrack-cues-collapsed', 'the Voice cues panel');
+    $('voiceVol').addEventListener('input', function () { S.project.voiceVolume = this.value / 100; A.voiceVol = S.project.voiceVolume; A.applyVolumes(); saveLocal(); });
+    $('muteVoice').addEventListener('change', function () { A.muteVoice = this.checked; A.applyVolumes(); });
+    $('cueAdd').addEventListener('click', function () {
+      var pos = A.currentPos();
+      var bar = TL.barAt(S.tl, pos);
+      var cues = S.project.cues;
+      if (cues.some(function (c) { return c.bar === bar; })) { setMsg('There is already a cue at bar ' + bar + '.', 'err'); return; }
+      cues.push({ bar: bar, label: 'Chorus', lead: 1, style: 'full' });
+      sortCues();
+      setMsg('Added a cue at bar ' + bar + '. Change the word in the "Say" box.', 'ok');
+    });
     $('muteClick').addEventListener('change', function () { A.muteClick = this.checked; A.applyVolumes(); });
     $('muteSong').addEventListener('change', function () { A.muteSong = this.checked; A.applyVolumes(); });
     $('splitPrev').addEventListener('change', function () { A.splitPreview = this.checked; A.applyVolumes(); });
@@ -559,6 +765,8 @@
   S.tl = TL.compute(S.project, 0);
   W.init($('wfScroll'), $('wfSpacer'), $('wfCanvas'));
   wire();
+  fillCueWords();
+  renderCues();
   syncSettingsUI();
   renderEditor();
   rebuild();

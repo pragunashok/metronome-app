@@ -109,3 +109,24 @@ button.danger:hover:not(:disabled) { background: #6a2a2a; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
 .navlink{display:inline-block;padding:6px 12px;border:1px solid #3a4150;border-radius:8px;color:#e8eaed;background:#232833;text-decoration:none;font-size:13px}
 .navlink:hover{background:#2e3542}
+.cuelist { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.cuerow { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 6px 8px; background: #20242d; border-radius: 8px; }
+.cuerow input[type=number] { width: 72px; }
+.cuerow input[type=text] { width: 190px; }
+.cuerow .cuetime { color: var(--muted); font-size: 12px; min-width: 64px; }
+.cuerow input.bad { border-color: #d05050; }
+.cuerow .cuewarn { color: #ff8a6a; font-size: 12px; }
+.iconbtn { width: 32px; padding: 4px 0; font-size: 16px; line-height: 1; }
+.panel.collapsed .cbody, .panel.collapsed .ctools { display: none; }
+.panel.collapsed .row.between { margin-bottom: 0; }
+.cuerow .cuegrid { display: none; width: 100%; flex-direction: column; gap: 6px; margin-top: 4px; }
+.cuerow.iscustom .cuegrid { display: flex; }
+.cuerow.iscustom .cuesay { display: none; }
+.cugrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cugl { min-width: 150px; font-size: 12px; color: var(--muted); }
+.cugcells { display: flex; gap: 4px; flex-wrap: wrap; }
+.cugcell { width: 74px; height: 50px; border: 1px solid #3a4150; border-radius: 6px; background: #1b1e26; display: flex; flex-direction: column; align-items: center; overflow: hidden; }
+.cugcell.on { background: #1d5f59; border-color: #4fd1c5; }
+.cugbeat { font-size: 10px; color: var(--muted); margin-top: 3px; line-height: 1; }
+.cugcell select { width: 100%; flex: 1; background: transparent; border: 0; color: #e8eaed; font-size: 12px; text-align: center; text-align-last: center; padding: 0 2px; appearance: none; -webkit-appearance: none; cursor: pointer; }
+.cugcell select option { background: #1b1e26; color: #e8eaed; }

@@ -69,10 +69,13 @@
   </section>
 
   <!-- Sections -->
-  <section class="panel">
+  <section class="panel" id="secPanel">
     <div class="row between">
-      <h2>Sections</h2>
       <div class="row tight">
+        <button id="secToggle" class="iconbtn" aria-expanded="true" aria-controls="secBody" title="Collapse the Sections panel">&#9662;</button>
+        <h2>Sections</h2>
+      </div>
+      <div class="row tight ctools" id="secTools">
         <button id="secAdd">+ Add section at end</button>
         <button id="secDup">Duplicate</button>
         <button id="secDel" class="danger">Delete</button>
@@ -82,16 +85,22 @@
         <button id="splitGo">Split</button>
       </div>
     </div>
+    <div id="secBody" class="cbody">
     <div class="chips" id="chips"></div>
     <div class="hint">Each section has its own tempo, time signature, offset and click pattern. To change tempo or shift the grid part-way through the song, split a section at a bar and edit the new one.</div>
+    </div>
   </section>
 
   <!-- Section editor -->
   <section class="panel" id="editor">
     <div class="row between">
-      <h2 id="edTitle">Section 1</h2>
-      <span class="hint" id="edRange" style="margin:0"></span>
+      <div class="row tight">
+        <button id="edToggle" class="iconbtn" aria-expanded="true" title="Collapse the section editor">&#9662;</button>
+        <h2 id="edTitle">Section 1</h2>
+      </div>
+      <span class="hint ctools" id="edRange" style="margin:0"></span>
     </div>
+    <div class="cbody">
 
     <div class="row" style="margin-top:10px">
       <div>
@@ -166,13 +175,37 @@
       <span>No cell selected = silent beat</span>
     </div>
     <div class="hint" style="text-align:center">Click a cell to turn that sound on for the beat, click again to turn it off. Several sounds can be on at once. Tempo is in quarter notes per minute; the click follows the bottom number of the time signature (x/8 clicks twice as fast as x/4).</div>
+      </div>
   </section>
+
+  <!-- Voice cues -->
+  <section class="panel" id="cuePanel">
+    <div class="row between">
+      <div class="row tight">
+        <button id="cueToggle" class="iconbtn" aria-expanded="true" title="Collapse the Voice cues panel">&#9662;</button>
+        <h2>Voice cues</h2>
+      </div>
+      <div class="row tight ctools">
+        <button id="cueAdd" title="Adds a cue for the bar nearest to the playhead">+ Add cue at playhead</button>
+        <span class="sep"></span>
+        <label class="inline">Voice <input type="range" id="voiceVol" class="short" min="0" max="100"></label>
+        <label class="inline"><input type="checkbox" id="muteVoice"> mute voice</label>
+      </div>
+    </div>
+    <div class="cbody">
+    <div id="cueList" class="cuelist"></div>
+    <div class="hint" id="cueHint"></div>
+    <datalist id="cueWords"></datalist>
+    </div>
+  </section>
+
 
   <div class="hint">Your project is remembered in this browser. Use "Save project" to keep a copy you can re-open later with "Open project", With "include song" ticked the song travels inside the file; otherwise attach the same song again with "Load song".</div>
 </div>
 
 <script src="js/vendor/lame.min.js"></script>
 <script src="js/timeline.js"></script>
+<script src="js/voices.js"></script>
 <script src="js/clicksynth.js"></script>
 <script src="js/stretch.js"></script>
 <script src="js/audio.js"></script>

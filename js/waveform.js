@@ -188,6 +188,23 @@
       g.fillText(txt, sx + 6, 27);
     }
 
+    // voice cue flags
+    var cues = S.project.cues || [];
+    g.setLineDash([4, 3]);
+    for (var ci = 0; ci < cues.length; ci++) {
+      var ct = CT.tl.barStart(tl, cues[ci].bar);
+      if (ct === null) continue;
+      var cx = Math.round(X(ct));
+      if (cx < -300 || cx > w) continue;
+      g.strokeStyle = '#4fd1c5'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(cx + 0.5, 36); g.lineTo(cx + 0.5, h); g.stroke();
+      var ctxt = '🎤 ' + (cues[ci].label || '(no label)');
+      var cw = g.measureText(ctxt).width + 8;
+      g.fillStyle = '#1d5f59'; g.fillRect(cx + 1, h - 18, cw, 16);
+      g.fillStyle = '#d7fffb'; g.fillText(ctxt, cx + 5, h - 10);
+    }
+    g.setLineDash([]);
+
     // playhead
     var pos = A.playing ? A.currentPos() : A.playhead;
     var px2 = Math.round(X(pos));

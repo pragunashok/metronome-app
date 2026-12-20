@@ -1,0 +1,104 @@
+MUSIC PROJECT CONTEXT
+Background notes for a Claude Project. Compiled 2026-12-19 from a long working chat with Pragun.
+Facts below are what he told me or what we built together. Where something is only a topic we covered, it says so.
+
+=====================================================================
+1. WHO / WHAT
+=====================================================================
+- Pragun: guitarist and manager of the band Fort in Flames. Based in Bangalore, India. Windows 10 PC.
+- Band: Fort in Flames. Genre: modern alternative rock / nu metal. Known for metal renditions of Kannada songs and writing originals, including Bangalore-themed songs and a Kannada punk track.
+- Lineup: Pragun (guitar), Madhav (guitar), Rohit (bass), Yashas (keys), Aaditya (vocals), Ansh (drums).
+- Comfortable with: Audacity. New to: Ableton. Prefers free software where possible (no paid software at the start of the chat). Technically capable: builds his own web tools (see section 6).
+- Currency/location context: prices in INR, Indian availability matters for gear suggestions.
+
+=====================================================================
+2. GEAR AND SOFTWARE (as mentioned in the chat)
+=====================================================================
+Instruments / processors
+- Guitar through a Zoom G1X Four multi-effects pedal (patch building, ZNR noise reduction were discussed).
+- Keys: Casio CTK-720 keyboard (records audio only; see section 3 for the MIDI problem).
+- Drums: electric kit, programmed/triggered via MIDI (Alesis Nitro Max module) with the MT Power Drum Kit sampler.
+- Bansuri (flute): he is learning it as a second instrument; flute noise/texture and GSnap pitch correction were discussed.
+
+Live / IEM rig
+- Audio interface: Audio Array AI-04.
+- Wireless IEMs: Lekato MS-20. IEM distribution: Behringer HA400.
+- Goal: a click track (and later voice cues) goes to the IEMs but not to the main PA. Multi-output DAW routing and stereo split cabling were worked through.
+- Jam room plan: converting a room (about 4 x 4 m) into a band jam room. Everyone into one stereo mix through a mixer or interface to powered speakers. Budget is tight (speakers about INR 20,000 per pair). IEMs needed for 6 members. Not yet bought: mixer/interface and speakers.
+
+Software
+- DAWs: Ableton (new to him), Audacity (comfortable), LMMS 1.2.2 (tried once), Signal MIDI Editor in the browser (used for MIDI).
+- Amp sims / IR: LePou (e.g. Le456, a 6505-style amp), Ignite Emissary, NadIR (IR loader). Neural DSP Archetypes were asked about.
+- Drums: MT Power Drum Kit. Pitch: GSnap.
+- Notation: Soundslice, tabs and notation questions (Plini, "Cloud 8.9").
+
+=====================================================================
+3. PRODUCTION WORKFLOW AND DECISIONS FROM THE CHAT
+=====================================================================
+Mixing / mastering
+- For a new song, all tracks were recorded by the band and sent to an external producer for mixing and mastering.
+- The producer asked for the synth part as a MIDI file. The Casio CTK-720 only gave audio, so the part was programmed by hand in Signal MIDI Editor in the browser and exported as a .mid file. (LMMS 1.2.2 was installed but was awkward; Signal was easier.)
+- For MIDI sent to a producer: set the tempo to match the song, keep velocities around 80 to 100 unless a note was clearly louder or softer. Correct notes and timing matter most.
+
+Guitar tone from a DI recording
+- Process: put the DI (direct guitar) track in Ableton, load an amp sim (LePou / Ignite Emissary), add an IR/cab (NadIR), then export or bounce.
+- Nu-metal direction: high gain, tight low end, a 4x12 cab IR, a noise gate to kill hum between notes.
+
+Other things covered in the chat (details are not repeated here)
+- Audacity recording-level drift and peak checking.
+- Zoom G1X Four patches and ZNR.
+- Compression / EQ / vocal chain questions and general mixing questions.
+- Drums via Alesis Nitro Max MIDI and MT Power Drum Kit.
+- Dotted notes, time-signature questions, white-noise risers, hammer-on-from-nowhere tab notation.
+- Bansuri / sargam notation and flute noise.
+- Tone-matching tools, the legality of posting reels of covers/tabs, covers of "Find You" and "Aaj".
+- Chorus harmony arrangement ideas and Linkin Park-style dual-vocal dynamics (E natural minor).
+- Stem separation tools (LALAL.AI, Moises, Demucs): fine for personal practice, risky for releases.
+- Strepsils before vocal takes: not recommended as a habit because numbing hides strain; warm water, honey, warm-ups and steam are better.
+
+=====================================================================
+4. SONGWRITING
+=====================================================================
+- A Bangalore-themed nu-metal song with a Kannada chorus (earlier project, "Namme Metal" / "Namma Bengaluru"; chorus framework uses Kooru / Guru / Shuru).
+- "Bengalurina Bevarsi": an ORIGINAL Kannada punk song written in the chat with the same structure and punk energy as a famous punk-rock song, with Bangalore / Karnataka / India themes (Silicon City, traffic, rain and cab shortages, flat prices, Kannada being sidelined, the Cauvery water dispute, politicians' speeches).
+  - Claude will not rewrite or translate a copyrighted song's lyrics line by line, even as a parody. It will write original lyrics that match a structure, syllable counts and mood.
+- Style he likes: Kannada + English blends, singable syllable counts, raw punk energy.
+
+=====================================================================
+5. HOW TO HELP (working style)
+=====================================================================
+- Give step-by-step instructions for Windows, with free tools first.
+- He is comfortable with Audacity and still learning Ableton, so name menus and buttons in Ableton.
+- Give Indian price context for gear.
+- He built the tools below himself, so technical detail is welcome.
+
+=====================================================================
+6. CUSTOM TOOL: CLICK TRACK BUILDER (built in this chat)
+=====================================================================
+Purpose: make click tracks for the band's IEMs, with the song for alignment and optional spoken cues.
+Location: D:/Code/metronome-app/ on his PC. GitHub repo: github.com/pragunashok/metronome-app. Published with GitHub Pages (static site, no server).
+
+Pages
+- index.html: basic metronome (any tempo up to 600 BPM, any time signature, 3-row A/B/C beat grid: A = high, B = medium, C = low, several can be selected per beat, blank = silent; tempo is quarter notes and the click follows the bottom number like Songsterr).
+- clicktrack.html: the click track builder.
+
+Click track builder features
+- Load an mp3/wav, see its waveform. Sections with their own BPM, time signature, bar count, A/B/C pattern and an offset in ms (so the grid can start later or earlier than the audio; "Align start to playhead", "Align to after previous bar", "Start at beginning of song").
+- Count-in (0 to 8 bars), click and song volume and mute, "preview as exported" (click left, song right), loop selected section, highlighted section follows playback (on by default), arrow keys step one beat back or forward, Space plays or pauses.
+- Speed control 0.5x to 2.0x with pitch-preserving time-stretch (WSOLA); the click follows. Applies to the exported MP3. At the extremes drums get slightly smeared.
+- Voice cues: spoken words before a new part ("Chorus, 2, 3, 4"), built with a generated voice (Piper "en_US-ljspeech-high", public-domain training data). Words: Verse, Pre-chorus, Chorus, Bridge, Breakdown, Solo, Outro, Hit, and, Drop, Intro, Instrumental, Band join, Pause, Key change, plus numbers 1 to 32. Cues are attached to bar numbers, 1 to 4 bar lead-in, styles: name + count, name only, count only.
+- Export: MP3 with the click (and voice) on the LEFT channel and the song, summed to mono, on the RIGHT. Goal: left channel to the IEMs for the click, right channel for the song reference.
+- Project file (.json): sections, offsets, cues, volumes, speed, and (optionally) the song audio embedded as base64, so a project opens ready to use on another computer.
+- Tech: plain HTML/CSS/JS, Web Audio API, lamejs for MP3 encoding (LGPL, in js/vendor).
+
+Things to remember about it
+- The song embedded in a project is included whole; do not share project files publicly if the song is not his.
+- Cues are tied to bar numbers: changing the bar count earlier in the song shifts them.
+- Tested in headless Chrome, not on every browser.
+
+=====================================================================
+7. OPEN ITEMS / IDEAS
+=====================================================================
+- Buy a mixer or audio interface for the jam room and gigs (needs 10+ inputs, a separate IEM output so the click does not reach the PA).
+- Possibly give the app a neutral custom domain (nice to have, not critical).
+- More cue words would need regenerating the voice file.

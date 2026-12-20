@@ -1,0 +1,7 @@
+js/voices.js contains the spoken cue words (verse, chorus, 1, 2, 3 ...) used by the voice cues.
+
+They were generated with the Piper text-to-speech engine (MIT licence) using the
+"en_US-ljspeech-high" voice, which was trained on the LJ Speech dataset (public domain,
+https://keithito.com/LJ-Speech-Dataset/; voice by Bryce Beattie, https://brycebeattie.com/files/tts/).
+Piper uses espeak-ng for pronunciation; only the resulting audio is included here.
+The clips were trimmed, level-matched and stored as 16-bit mono WAV, base64 encoded.

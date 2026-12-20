@@ -62,6 +62,8 @@
       clickVolume: 0.8,
       songVolume: 1,
       speed: 1,
+      voiceVolume: 1,
+      cues: [],
       sections: [normalizeSection({ toEnd: true })]
     };
   }
@@ -76,7 +78,28 @@
       clickVolume: isFinite(+st.clickVolume) && st.clickVolume !== undefined ? clamp(+st.clickVolume, 0, 1) : 0.8,
       speed: isFinite(+st.speed) && +st.speed > 0 ? clamp(Math.round(+st.speed * 1000) / 1000, 0.5, 2) : 1,
       songVolume: isFinite(+st.songVolume) && st.songVolume !== undefined ? clamp(+st.songVolume, 0, 1) : 1,
+      voiceVolume: isFinite(+st.voiceVolume) && st.voiceVolume !== undefined && st.voiceVolume !== null ? clamp(+st.voiceVolume, 0, 1) : 1,
+      cues: (Array.isArray(raw.cues) ? raw.cues : []).map(normalizeCue).filter(Boolean),
       sections: secs
+    };
+  }
+
+  function normalizeCue(c) {
+    if (!c || typeof c !== 'object') return null;
+    var bar = Math.round(+c.bar);
+    if (!isFinite(bar)) return null;
+    var custom = null;
+    if (Array.isArray(c.custom)) {
+      custom = c.custom.slice(0, 4).map(function (row) {
+        return (Array.isArray(row) ? row : []).slice(0, 32).map(function (k) { return typeof k === 'string' ? k.toLowerCase().slice(0, 20) : ''; });
+      });
+    }
+    return {
+      bar: clamp(bar, 1, 9999),
+      label: String(c.label == null ? '' : c.label).slice(0, 60),
+      lead: clamp(Math.round(+c.lead || 1), 1, 4),
+      style: ['full', 'name', 'count', 'custom'].indexOf(c.style) >= 0 ? c.style : 'full',
+      custom: custom
     };
   }
 
@@ -165,7 +188,143 @@
     return Math.min(0.04, cs * 0.7);
   }
 
+  // ---------- voice cues ----------
+  // Cues refer to bars by a project-wide bar number (1 = first bar of the first section).
+  function totalBars(tl) { return tl.bars.reduce(function (a, b) { return a + b; }, 0); }
+
+  function barStart(tl, g) {                       // song time at the start of global bar g (1-based), or null
+    var rest = g - 1;
+    for (var i = 0; i < tl.bars.length; i++) {
+      if (rest < tl.bars[i]) return tl.starts[i] + rest * tl.barSecs[i];
+      rest -= tl.bars[i];
+    }
+    return null;
+  }
+
+  function barAt(tl, t) {                          // global bar (1-based) whose start is nearest to time t
+    var best = 1, bd = Infinity, g = 1;
+    for (var i = 0; i < tl.bars.length; i++) {
+      for (var b = 0; b < tl.bars[i]; b++, g++) {
+        var d = Math.abs(tl.starts[i] + b * tl.barSecs[i] - t);
+        if (d < bd) { bd = d; best = g; }
+      }
+    }
+    return best;
+  }
+
+  function normWord(s) { return String(s).toLowerCase().replace(/[-_]+/g, ' ').replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim(); }
+
+  // Splits a label into clip keys, e.g. "Pre-chorus" -> ['pre chorus'], "Hit and Drop" -> ['hit','and','drop'].
+  // Unknown words are returned in `unknown`.
+  function parseLabel(label, known) {
+    var toks = normWord(label).split(' ').filter(Boolean), keys = [], unknown = [];
+    for (var i = 0; i < toks.length; i++) {
+      var two = i + 1 < toks.length ? toks[i] + ' ' + toks[i + 1] : null;
+      if (two && known(two)) { keys.push(two); i++; }
+      else if (known(toks[i])) keys.push(toks[i]);
+      else unknown.push(toks[i]);
+    }
+    return { keys: keys, unknown: unknown };
+  }
+
+  // How many beats (columns) the bar with global number g has.
+  function barBeatCount(tl, project, g) {
+    var n = 0;
+    var sec = -1, bar = -1;
+    if (g <= 0) { sec = -1; bar = g - 1; }
+    else {
+      var rest = g - 1;
+      for (var s = 0; s < tl.bars.length; s++) { if (rest < tl.bars[s]) { sec = s; bar = rest; break; } rest -= tl.bars[s]; }
+    }
+    for (var i = 0; i < tl.events.length; i++) if (tl.events[i].section === sec && tl.events[i].bar === bar) n++;
+    if (n) return n;
+    var secs = project.sections;
+    return (sec >= 0 ? secs[sec] : (g <= 0 ? secs[0] : secs[secs.length - 1])).num;
+  }
+
+  // The grid a cue would speak with its current "automatic" style: rows = lead-in bars, cells = clip keys ('' = silent).
+  function prefillCustom(tl, project, c) {
+    var known = function (k) { return voiceDurOf(k) !== undefined; };
+    var keys = parseLabel(c.label, known).keys;
+    var rows = [];
+    for (var j = 0; j < c.lead; j++) {
+      var n = barBeatCount(tl, project, c.bar - c.lead + j), row = [];
+      for (var b = 0; b < n; b++) row.push(b < 32 ? String(b + 1) : '');
+      if (c.style === 'name') row = row.map(function () { return ''; });
+      if (j === 0 && c.style !== 'count') {
+        keys.forEach(function (k, idx) { if (idx < n) row[idx] = k; });
+      }
+      rows.push(row);
+    }
+    return rows;
+  }
+  function voiceDurOf(k) { var c = (CT.voiceClips || {})[k]; return c ? c.dur : undefined; }
+
+  var VOICE_GAP = 0.03;       // seconds of air between two words of one label
+  var VOICE_OVERLAP = 0.1;    // a count may start this long (s) before the previous word has fully faded
+
+  // Builds the list of spoken clips for all cues. Times are song times. `speed` matters because spoken
+  // clips keep their natural length while the beats move closer together or further apart.
+  // durOf(key) gives a clip's length in seconds (undefined if there is no such clip).
+  function voiceEvents(tl, project, speed, durOf) {
+    speed = speed || 1;
+    var cues = project.cues || [], i, j, c;
+    if (!cues.length) return [];
+    var byBar = {};
+    tl.events.forEach(function (ev) { (byBar[ev.section + ':' + ev.bar] = byBar[ev.section + ':' + ev.bar] || []).push(ev); });
+    function barEvents(g) {
+      if (g <= 0) return byBar['-1:' + (g - 1)] || [];
+      var rest = g - 1;
+      for (var s = 0; s < tl.bars.length; s++) {
+        if (rest < tl.bars[s]) return byBar[s + ':' + rest] || [];
+        rest -= tl.bars[s];
+      }
+      return [];
+    }
+    var known = function (k) { return durOf(k) !== undefined; };
+    var cand = [];
+    for (i = 0; i < cues.length; i++) {
+      c = cues[i];
+      var parsed = parseLabel(c.label, known);
+      if (c.style === 'custom') {
+        for (j = 0; j < c.lead; j++) {
+          var cevs = barEvents(c.bar - c.lead + j), row = (c.custom && c.custom[j]) || [];
+          for (var cb = 0; cb < cevs.length && cb < row.length; cb++) {
+            if (row[cb] && known(row[cb])) cand.push({ time: cevs[cb].time, key: row[cb], label: true });
+          }
+        }
+        continue;
+      }
+      for (j = 0; j < c.lead; j++) {
+        var evs = barEvents(c.bar - c.lead + j);
+        if (!evs.length) continue;
+        var first = 0, cursor = evs[0].time;
+        if (j === 0 && c.style !== 'count' && parsed.keys.length) {
+          parsed.keys.forEach(function (k) {
+            cand.push({ time: cursor, key: k, label: true });
+            cursor += (durOf(k) + VOICE_GAP) * speed;
+          });
+          first = 1;                                  // the name replaces "1"
+        }
+        if (c.style === 'name') continue;
+        for (var b = first; b < evs.length; b++) {
+          if (b + 1 > 32) break;
+          cand.push({ time: evs[b].time, key: String(b + 1), label: false });
+        }
+      }
+    }
+    cand.sort(function (a, b) { return a.time - b.time; });
+    var out = [], lastEnd = -Infinity;
+    cand.forEach(function (e) {
+      if (!e.label && e.time < lastEnd - VOICE_OVERLAP * speed - 1e-9) return;   // would talk over the previous word
+      out.push({ time: e.time, key: e.key, voice: true, kinds: [] });
+      lastEnd = Math.max(lastEnd, e.time + durOf(e.key) * speed);
+    });
+    return out;
+  }
+
   CT.tl = {
+    totalBars: totalBars, barBeatCount: barBeatCount, prefillCustom: prefillCustom, barStart: barStart, barAt: barAt, parseLabel: parseLabel, voiceEvents: voiceEvents, normalizeCue: normalizeCue,
     KINDS: KINDS, DENS: DENS, clamp: clamp,
     defaultBeat: defaultBeat, cleanPattern: cleanPattern,
     normalizeSection: normalizeSection, newProject: newProject, normalizeProject: normalizeProject,

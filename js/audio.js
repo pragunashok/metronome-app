@@ -10,15 +10,17 @@
     song: null,            // { name, size, hash, buffer, duration, peaks }
     playing: false,
     playhead: 0,           // song time in seconds (may be negative during a count-in)
-    clickVol: 0.8, songVol: 1,
-    muteClick: false, muteSong: false,
+    clickVol: 0.8, songVol: 1, voiceVol: 1,
+    muteClick: false, muteSong: false, muteVoice: false,
+    voiceBuffers: {}, voicesReady: null,
     splitPreview: false,   // preview as exported: click left, song right
     loopOn: false,
     speed: 1,              // applied speed multiplier (song buffer already stretched to match)
     onFrame: null, onState: null
   };
 
-  var clickGain, songGain, clickPan, songPan;
+  var clickGain, songGain, clickPan, songPan, voiceGain;
+  var planEvents = [];            // clicks + spoken cue clips, sorted by song time
   var songSrc = null;
   var stretchCache = {};          // speed key -> stretched AudioBuffer of the current song
   var nodes = [];                 // scheduled click nodes { s, when }
@@ -35,9 +37,11 @@
       try { A.ctx = new AC({ sampleRate: 44100 }); } catch (e) { A.ctx = new AC(); }
       clickGain = A.ctx.createGain(); songGain = A.ctx.createGain();
       clickPan = A.ctx.createStereoPanner(); songPan = A.ctx.createStereoPanner();
-      clickGain.connect(clickPan); songGain.connect(songPan);
+      voiceGain = A.ctx.createGain();
+      clickGain.connect(clickPan); songGain.connect(songPan); voiceGain.connect(clickPan);
       clickPan.connect(A.ctx.destination); songPan.connect(A.ctx.destination);
       A.applyVolumes();
+      A.loadVoices();
     }
     if (A.ctx.state === 'suspended') A.ctx.resume();
     return A.ctx;
@@ -46,9 +50,39 @@
   A.applyVolumes = function () {
     if (!A.ctx) return;
     clickGain.gain.value = A.muteClick ? 0 : A.clickVol;
+    voiceGain.gain.value = A.muteVoice ? 0 : A.voiceVol;
     songGain.gain.value = A.muteSong ? 0 : A.songVol;
     clickPan.pan.value = A.splitPreview ? -1 : 0;
     songPan.pan.value = A.splitPreview ? 1 : 0;
+  };
+
+  function b64ToBuf(b64) {
+    var bin = root.atob(b64), u = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return u.buffer;
+  }
+
+  // Decodes the built-in spoken cue words (js/voices.js) once the audio context exists.
+  A.loadVoices = function () {
+    if (A.voicesReady) return A.voicesReady;
+    var clips = CT.voiceClips || {};
+    A.voicesReady = Promise.all(Object.keys(clips).map(function (k) {
+      return new Promise(function (res) {
+        A.ctx.decodeAudioData(b64ToBuf(clips[k].data), function (b) { A.voiceBuffers[k] = b; res(); }, function () { res(); });
+      });
+    }));
+    return A.voicesReady;
+  };
+
+  A.voiceDur = function (key) { var c = (CT.voiceClips || {})[key]; return c ? c.dur : undefined; };
+  A.voiceKnown = function (key) { return A.voiceDur(key) !== undefined; };
+
+  // Rebuilds the list of things to schedule (clicks and spoken cues) for the current project and speed.
+  A.planVoice = function () {
+    var tl = CT.state.tl;
+    var v = CT.tl.voiceEvents(tl, CT.state.project, A.speed, A.voiceDur);
+    planEvents = tl.events.concat(v).sort(function (a, b) { return a.time - b.time; });
+    return planEvents;
   };
 
   function decode(ab) {
@@ -127,7 +161,18 @@
     return bufCache[key];
   }
 
+  function scheduleVoice(ev, when) {
+    var buf = A.voiceBuffers[ev.key];
+    if (!buf) return;
+    var s = A.ctx.createBufferSource();
+    s.buffer = buf;
+    s.connect(voiceGain);
+    s.start(when);
+    nodes.push({ s: s, when: when });
+  }
+
   function scheduleClick(ev, when) {
+    if (ev.voice) { scheduleVoice(ev, when); return; }
     if (!ev.kinds.length) return;
     var s = A.ctx.createBufferSource();
     s.buffer = clickBuffer(ev.kinds, CT.tl.clickDur(CT.state.tl, ev, A.speed));
@@ -193,7 +238,7 @@
 
   function scheduler() {
     if (!A.playing) return;
-    var ev = CT.state.tl.events, now = A.ctx.currentTime;
+    var ev = planEvents, now = A.ctx.currentTime;
     for (;;) {
       if (idx < ev.length && (!loopRange || ev[idx].time < loopRange.end - 1e-9)) {
         var when = passBase + (ev[idx].time - passStartSong) / A.speed;
@@ -253,7 +298,8 @@
     A.playing = true;
     startSong(p, t0);
     passBase = t0; passStartSong = p;
-    idx = CT.tl.lowerBound(tl.events, p - 1e-9);
+    A.planVoice();
+    idx = CT.tl.lowerBound(planEvents, p - 1e-9);
     scheduler();
     frame();
     if (A.onState) A.onState();
@@ -305,6 +351,7 @@
       }
     }
     p0 = pos; t0 = now; passBase = now; passStartSong = pos;
-    idx = CT.tl.lowerBound(CT.state.tl.events, pos + 0.01);
+    A.planVoice();
+    idx = CT.tl.lowerBound(planEvents, pos + 0.01);
   };
 })(typeof window !== 'undefined' ? window : globalThis);
