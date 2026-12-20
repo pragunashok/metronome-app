@@ -172,14 +172,14 @@
     return new Promise(function (resolve, reject) {
       if (typeof root.lamejs === 'undefined') { reject(new Error('MP3 encoder (js/vendor/lame.min.js) did not load.')); return; }
       var enc;
-      try { enc = new root.lamejs.Mp3Encoder(2, ch.sr, kbps); } catch (e) { reject(e); return; }
+      try { enc = new root.lamejs.Mp3Encoder(ch.mono ? 1 : 2, ch.sr, kbps); } catch (e) { reject(e); return; }
       var BLOCK = 1152 * 8, pos = 0, N = ch.left.length, parts = [];
       function step() {
         try {
           var stop = Math.min(N, pos + BLOCK * 24);
           while (pos < stop) {
             var end = Math.min(N, pos + BLOCK);
-            var out = enc.encodeBuffer(toInt16(ch.left, pos, end), toInt16(ch.right, pos, end));
+            var out = ch.mono ? enc.encodeBuffer(toInt16(ch.left, pos, end)) : enc.encodeBuffer(toInt16(ch.left, pos, end), toInt16(ch.right, pos, end));
             if (out.length) parts.push(out);
             pos = end;
           }
@@ -204,10 +204,16 @@
     var ch;
     return A.loadVoices().then(function () {
       ch = IO.renderChannels(sr);
+      var mc = document.getElementById('exportMono');
+      if (mc && mc.checked) {                       // click + voice + song summed into one channel
+        var m = ch.left, r = ch.right;
+        for (var i = 0; i < m.length; i++) { var v = m[i] + r[i]; m[i] = v > 1 ? 1 : v < -1 ? -1 : v; }
+        ch.mono = true;
+      }
       return IO.encodeMp3(ch, kbps, onProgress);
     }).then(function (blob) {
       var base = safeName(A.song ? A.song.name : 'click track');
-      download(blob, base + ' - click track.mp3');
+      download(blob, base + (ch.mono ? ' - click track mono.mp3' : ' - click track.mp3'));
       return { seconds: ch.seconds, bytes: blob.size };
     });
   };

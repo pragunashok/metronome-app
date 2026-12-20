@@ -494,6 +494,12 @@
   // ---------- wiring ----------
   function wire() {
     // files
+    $('btnNewProj').addEventListener('click', function () {
+      if (!root.confirm('Start a new project? The current project and song are cleared from this page. Save the project first if you want to keep it.')) return;
+      A.stop && A.stop();
+      try { root.localStorage.removeItem(LS_KEY); } catch (e) { /* ignore */ }
+      root.location.reload();
+    });
     $('btnLoadSong').addEventListener('click', function () { $('songFile').click(); });
     $('songFile').addEventListener('change', function () { if (this.files[0]) onSongFile(this.files[0]); this.value = ''; });
     $('btnOpenProj').addEventListener('click', function () { $('projFile').click(); });
@@ -565,6 +571,102 @@
     makeCollapsible('secPanel', 'secToggle', 'clicktrack-sections-collapsed', 'the Sections panel');
     makeCollapsible('editor', 'edToggle', 'clicktrack-editor-collapsed', 'the section editor');
     makeCollapsible('cuePanel', 'cueToggle', 'clicktrack-cues-collapsed', 'the Voice cues panel');
+
+    // ---------- tempo detection ----------
+    var det = { res: null, busy: false, undo: null, firstBase: 0 };
+    makeCollapsible('detPanel', 'detToggle', 'clicktrack-detect-collapsed', 'the Detect tempo panel');
+    function detBeatSec() { var m = parseFloat($('detMult').value), b = det.res.segments[0].bpm * m; return 60 / b; }
+    function detOpts() {
+      var s0 = S.project.sections[0], accept = [];
+      document.querySelectorAll('#detChanges input[type=checkbox]').forEach(function (c) { accept.push(c.checked); });
+      var f = parseFloat($('detFirst').value);
+      return { num: s0.num, den: s0.den, mult: parseFloat($('detMult').value), accept: accept, firstMs: isNaN(f) ? null : f };
+    }
+    function detShow() {
+      var r = det.res; if (!r) return;
+      var o = detOpts();
+      var built = CT.tempo.buildSections(r, o);
+      $('detTempo').textContent = built.sections.length === 1
+        ? round2(built.sections[0].bpm) + ' BPM'
+        : built.sections.map(function (s) { return round2(s.bpm); }).join(' → ') + ' BPM';
+      var conf = r.confidence === 'high' ? 'confident' : r.confidence === 'medium' ? 'fairly sure' : 'unsure: the beat is weak or uneven';
+      $('detConf').textContent = '(' + conf + ')' + (r.segments.length > 1 || r.confidence !== 'low' ? '' : '');
+    }
+    function detRenderChanges() {
+      var box = $('detChanges'); box.innerHTML = '';
+      var r = det.res, o = detOpts();
+      if (!r.changes.length) { box.innerHTML = '<div class="hint">No tempo changes found.</div>'; return; }
+      var all = []; r.changes.forEach(function () { all.push(true); });
+      var built = CT.tempo.buildSections(r, { num: o.num, den: o.den, mult: o.mult, firstMs: o.firstMs, accept: all });
+      var h = document.createElement('div'); h.className = 'hint'; h.textContent = 'Tempo changes found. Untick any you do not want.'; box.appendChild(h);
+      built.changes.forEach(function (c, i) {
+        var row = document.createElement('label'); row.className = 'inline'; row.style.display = 'block';
+        var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true;
+        cb.addEventListener('change', detShow);
+        row.appendChild(cb);
+        var where = c.onBar ? 'Bar ' + c.bar : 'Bar ' + (c.bar - 1) + ', beat ' + c.beat;
+        var t = document.createElement('span');
+        t.textContent = ' ' + where + ' (' + fmtTime(c.time) + '): ' + round2(c.from) + ' → ' + round2(c.to) + ' BPM' + (c.onBar ? '' : '  · not on a bar line, check the time signature');
+        row.appendChild(t);
+        var go = document.createElement('button'); go.textContent = 'Go to'; go.style.marginLeft = '.5rem';
+        go.addEventListener('click', function (e) { e.preventDefault(); A.seek(Math.max(0, c.time - 1)); });
+        row.appendChild(go);
+        box.appendChild(row);
+      });
+    }
+    function detReset() { det.res = null; $('detOut').hidden = true; $('detMsg').textContent = 'Finds the tempo, where the first beat falls and any jumps in tempo. Works best on programmed songs with a steady beat. Slow drifts are averaged, not followed. The time signature is taken from Section 1.'; }
+    $('detRun').addEventListener('click', function () {
+      if (det.busy) return;
+      if (!A.song) { $('detMsg').textContent = 'Load a song first.'; return; }
+      det.busy = true; $('detRun').disabled = true; $('detOut').hidden = true;
+      CT.tempo.analyze(A.song.buffer, function (p, m) { $('detMsg').textContent = m + ' ' + Math.round(p * 100) + '%'; }).then(function (r) {
+        det.busy = false; $('detRun').disabled = false;
+        if (!r.ok) { $('detMsg').textContent = r.reason || 'Could not find a steady tempo.'; return; }
+        det.res = r;
+        $('detMsg').textContent = 'Done. Check the result below, then press Apply. The tempo is a best guess: if it is half or double of what you count, change "Read the tempo as".';
+        $('detMult').value = '1';
+        $('detFirst').value = Math.round(r.firstBeat * 1000);
+        det.firstBase = r.firstBeat;
+        $('detOut').hidden = false;
+        detRenderChanges(); detShow();
+      }, function (e) { det.busy = false; $('detRun').disabled = false; $('detMsg').textContent = 'Detection failed: ' + (e && e.message || e); });
+    });
+    $('detMult').addEventListener('change', function () { detRenderChanges(); detShow(); });
+    $('detFirst').addEventListener('input', detShow);
+    function nudgeFirst(dir) {
+      if (!det.res) return;
+      var ms = parseFloat($('detFirst').value); if (isNaN(ms)) ms = det.res.firstBeat * 1000;
+      var p = detBeatSec() * 1000; ms += dir * p;
+      if (ms < 0) ms += p * Math.ceil(-ms / p);
+      $('detFirst').value = Math.round(ms); detShow();
+    }
+    $('detBack').addEventListener('click', function () { nudgeFirst(-1); });
+    $('detFwd').addEventListener('click', function () { nudgeFirst(1); });
+    $('detApply').addEventListener('click', function () {
+      if (!det.res) return;
+      var n = S.project.sections.length;
+      if (n > 1 && !root.confirm('This replaces your ' + n + ' sections with the detected ones. You can undo it right after. Continue?')) return;
+      var built = CT.tempo.buildSections(det.res, detOpts());
+      det.undo = { sections: clone(S.project.sections), sel: S.sel };
+      var base = S.project.sections[0];
+      S.project.sections = built.sections.map(function (b, i) {
+        var o = clone(S.project.sections[Math.min(i, n - 1)]);
+        o.bpm = b.bpm; o.offsetSec = Math.round(b.offsetSec * 1000) / 1000; o.toEnd = !!b.toEnd; o.bars = b.toEnd ? Math.max(1, o.bars || 1) : b.bars;
+        o.num = base.num; o.den = base.den;
+        return TL.normalizeSection(o);
+      });
+      S.sel = 0;
+      rebuild(); renderEditor(); W.draw();
+      $('detUndo').hidden = false;
+      $('detApplyNote').textContent = 'Applied: ' + built.sections.length + ' section' + (built.sections.length > 1 ? 's' : '') + '. Press Play to check that the click sits on the beat.';
+    });
+    $('detUndo').addEventListener('click', function () {
+      if (!det.undo) return;
+      S.project.sections = det.undo.sections; S.sel = Math.min(det.undo.sel, S.project.sections.length - 1);
+      det.undo = null; $('detUndo').hidden = true; $('detApplyNote').textContent = 'Undone.';
+      rebuild(); renderEditor(); W.draw();
+    });
+    if (CT.audio) { var oldLoad = A.loadSong; A.loadSong = function () { det.undo = null; $('detUndo').hidden = true; detReset(); return oldLoad.apply(A, arguments); }; }
     $('voiceVol').addEventListener('input', function () { S.project.voiceVolume = this.value / 100; A.voiceVol = S.project.voiceVolume; A.applyVolumes(); saveLocal(); });
     $('muteVoice').addEventListener('change', function () { A.muteVoice = this.checked; A.applyVolumes(); });
     $('cueAdd').addEventListener('click', function () {

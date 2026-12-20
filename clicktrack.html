@@ -13,6 +13,7 @@
     <h1>Click Track Builder</h1>
     <a href="index.html" class="navlink">&larr; Back to metronome</a>
     <div class="toolbar">
+      <button id="btnNewProj" title="Start from scratch: empty project, no song">New project</button>
       <button id="btnLoadSong">Load song…</button>
       <button id="btnOpenProj">Open project…</button>
       <button id="btnSaveProj">Save project (.json)</button>
@@ -21,6 +22,7 @@
       <label class="inline">Bitrate
         <select id="kbps"><option>128</option><option selected>192</option><option>256</option><option>320</option></select> kbps
       </label>
+      <label class="inline" title="One channel with the click, voice cues and song all mixed together, instead of click left / song right"><input type="checkbox" id="exportMono"> mono</label>
       <button id="btnExport" class="accent">Export MP3 (click L / song R)</button>
       <input type="file" id="songFile" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a" hidden>
       <input type="file" id="projFile" accept=".json,application/json" hidden>
@@ -65,6 +67,42 @@
       </label>
       <button id="speedReset" title="Back to 1.00×">1×</button>
       <span class="hint" id="speedMsg" style="margin:0"></span>
+    </div>
+  </section>
+
+  <!-- Detect tempo -->
+  <section class="panel" id="detPanel">
+    <div class="row between">
+      <div class="row tight">
+        <button id="detToggle" class="iconbtn" aria-expanded="true" title="Collapse the Detect tempo panel">&#9662;</button>
+        <h2>Detect tempo</h2>
+      </div>
+      <div class="row tight ctools">
+        <button id="detRun" class="primary" title="Analyses the loaded song. Nothing changes until you press Apply.">Detect from song</button>
+      </div>
+    </div>
+    <div class="cbody" id="detBody">
+      <div class="hint" id="detMsg">Finds the tempo, where the first beat falls and any jumps in tempo. Works best on programmed songs with a steady beat. Slow drifts are averaged, not followed. The time signature is taken from Section 1.</div>
+      <div id="detOut" hidden>
+        <div class="row tight" style="margin-top:.6rem">
+          <b id="detTempo"></b>
+          <span class="hint" id="detConf" style="margin:0"></span>
+        </div>
+        <div class="row tight">
+          <label class="inline" title="If the result is half or double of what you count, pick the other one.">Read the tempo as
+            <select id="detMult"><option value="0.5">half</option><option value="1" selected>as detected</option><option value="2">double</option></select>
+          </label>
+          <label class="inline" title="Where bar 1 starts. Edit it if the detector put it on the wrong beat.">First beat at <input type="number" id="detFirst" step="1" style="width:7em"> ms</label>
+          <button id="detBack" title="Move the first beat one beat earlier">&minus; 1 beat</button>
+          <button id="detFwd" title="Move the first beat one beat later">+ 1 beat</button>
+        </div>
+        <div id="detChanges"></div>
+        <div class="row tight" style="margin-top:.6rem">
+          <button id="detApply" class="primary">Apply to project</button>
+          <button id="detUndo" hidden>Undo apply</button>
+          <span class="hint" id="detApplyNote" style="margin:0"></span>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -208,6 +246,7 @@
 <script src="js/voices.js"></script>
 <script src="js/clicksynth.js"></script>
 <script src="js/stretch.js"></script>
+<script src="js/tempo.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/waveform.js"></script>
 <script src="js/io.js"></script>
