@@ -17,13 +17,13 @@
       <button id="btnLoadSong">Load song…</button>
       <button id="btnOpenProj">Open project…</button>
       <button id="btnSaveProj">Save project (.json)</button>
-      <label class="inline" title="Stores the song inside the project file so it opens ready to use (file gets larger)"><input type="checkbox" id="embedSong" checked> include song</label>
+      <label class="inline" title="Stores the song and the backing tracks inside the project file so it opens ready to use (file gets larger)"><input type="checkbox" id="embedSong" checked> include song and tracks</label>
       <span class="sep"></span>
       <label class="inline">Bitrate
         <select id="kbps"><option>128</option><option selected>192</option><option>256</option><option>320</option></select> kbps
       </label>
       <label class="inline" title="One channel with the click, voice cues and song all mixed together, instead of click left / song right"><input type="checkbox" id="exportMono"> mono</label>
-      <button id="btnExport" class="accent">Export MP3 (click L / song R)</button>
+      <button id="btnExport" class="accent" title="Exports exactly what the volume, pan, pitch and offset settings say. Default: click on the left, song on the right.">Export MP3</button>
       <input type="file" id="songFile" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a" hidden>
       <input type="file" id="projFile" accept=".json,application/json" hidden>
     </div>
@@ -50,23 +50,71 @@
     </div>
     <div class="wf-scroll" id="wfScroll"><div class="wf-spacer" id="wfSpacer"></div><canvas id="wfCanvas"></canvas></div>
     <div class="hint">Click the waveform to move the playhead and select that section. Ctrl + mouse wheel zooms, Shift + wheel scrolls. Space plays and pauses.</div>
-    <div class="mixrow">
-      <label class="inline">Click <input type="range" id="clickVol" class="short" min="0" max="100"></label>
-      <label class="inline"><input type="checkbox" id="muteClick"> mute click</label>
-      <label class="inline">Song <input type="range" id="songVol" class="short" min="0" max="100"></label>
-      <label class="inline"><input type="checkbox" id="muteSong"> mute song</label>
-      <label class="inline"><input type="checkbox" id="splitPrev"> preview as exported (click left, song right)</label>
-      <span class="sep"></span>
-      <label class="inline">Count-in
-        <select id="countIn"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>8</option></select> bars
-      </label>
-      <span class="sep"></span>
-      <label class="inline" title="Plays the song and the click faster or slower. The song keeps its pitch. Also applies to the exported MP3.">Speed
-        <input type="range" id="speedRange" class="short" min="0.5" max="2" step="0.01" value="1">
-        <input type="number" id="speedNum" min="0.5" max="2" step="0.01" value="1.00" style="width:5em"> ×
-      </label>
-      <button id="speedReset" title="Back to 1.00×">1×</button>
-      <span class="hint" id="speedMsg" style="margin:0"></span>
+  </section>
+
+  <!-- Mix -->
+  <section class="panel" id="mixPanel">
+    <div class="row tight">
+      <button id="mixToggle" class="iconbtn" aria-expanded="true" title="Collapse the Mix panel">&#9662;</button>
+      <h2>Mix</h2>
+      <span class="hint" style="margin:0">Pan: -100 fully left, +100 fully right (double-click a slider to centre it). What you hear is what the export contains.</span>
+    </div>
+    <div class="cbody" id="mixBody">
+      <div class="mixline"><span class="mixlabel">Click</span>
+        <label class="inline">Volume <input type="range" id="clickVol" class="short" min="0" max="100"></label>
+        <label class="inline"><input type="checkbox" id="muteClick"> mute click</label>
+        <label class="inline">Pan <input type="range" id="clickPan" class="short" min="-100" max="100" value="-100"></label>
+      </div>
+      <div class="mixline"><span class="mixlabel">Song</span>
+        <label class="inline">Volume <input type="range" id="songVol" class="short" min="0" max="100"></label>
+        <label class="inline"><input type="checkbox" id="muteSong"> mute song</label>
+        <label class="inline">Pan <input type="range" id="songPan" class="short" min="-100" max="100" value="100"></label>
+      </div>
+      <div class="mixline"><span class="mixlabel">Voice cues</span>
+        <label class="inline">Volume <input type="range" id="voiceVol" class="short" min="0" max="100"></label>
+        <label class="inline"><input type="checkbox" id="muteVoice"> mute cues</label>
+        <label class="inline">Pan <input type="range" id="cuePan" class="short" min="-100" max="100" value="-100"></label>
+      </div>
+      <div class="mixline"><span class="mixlabel">Song speed and pitch</span>
+        <label class="inline" title="Plays the song and the click faster or slower. The song keeps its pitch. Also applies to the exported MP3.">Speed
+          <input type="range" id="speedRange" class="short" min="0.5" max="2" step="0.01" value="1">
+          <input type="number" id="speedNum" min="0.5" max="2" step="0.01" value="1.00" style="width:5em"> ×
+        </label>
+        <button id="speedReset" title="Back to 1.00×">1×</button>
+        <span class="sep"></span>
+        <label class="inline" title="Shifts the pitch of the song only (not the click or voice cues), in semitones. Decimals work: 2.5 is two and a half semitones. Best kept small. Also applies to the exported MP3.">Pitch
+          <input type="range" id="pitchRange" class="short" min="-12" max="12" step="0.5" value="0">
+          <button type="button" id="pitchDown" title="Down one semitone">&minus;</button>
+          <input type="number" id="pitchNum" min="-12" max="12" step="0.1" value="0" style="width:5em">
+          <button type="button" id="pitchUp" title="Up one semitone">+</button> semitones
+        </label>
+        <button id="pitchReset" title="Back to the original pitch">0</button>
+        <span class="hint" id="speedMsg" style="margin:0"></span>
+      </div>
+      <div class="mixline"><span class="mixlabel">Count-in</span>
+        <label class="inline">
+          <select id="countIn"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>8</option></select> bars
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <!-- Backing tracks -->
+  <section class="panel" id="trkPanel">
+    <div class="row between">
+      <div class="row tight">
+        <button id="trkToggle" class="iconbtn" aria-expanded="true" title="Collapse the Backing tracks panel">&#9662;</button>
+        <h2>Backing tracks</h2>
+        <span class="hint" id="trkCount" style="margin:0"></span>
+      </div>
+      <div class="row tight ctools">
+        <button id="trkAdd">+ Add track…</button>
+        <input type="file" id="trkFile" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a" hidden>
+      </div>
+    </div>
+    <div class="cbody" id="trkBody">
+      <div id="trkList"></div>
+      <div class="hint">Up to 4 tracks play together with the song and the click. Each has its own offset, pitch, volume, mute and pan, and goes into the exported MP3 and the project file as set. Offset: positive starts the track later, negative skips into its beginning.</div>
     </div>
   </section>
 
@@ -225,9 +273,6 @@
       </div>
       <div class="row tight ctools">
         <button id="cueAdd" title="Adds a cue for the bar nearest to the playhead">+ Add cue at playhead</button>
-        <span class="sep"></span>
-        <label class="inline">Voice <input type="range" id="voiceVol" class="short" min="0" max="100"></label>
-        <label class="inline"><input type="checkbox" id="muteVoice"> mute voice</label>
       </div>
     </div>
     <div class="cbody">

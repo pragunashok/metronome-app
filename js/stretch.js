@@ -100,7 +100,35 @@
         return nb;
       });
     },
-    channels: stretchChannels
+    channels: stretchChannels,
+    // Song-only pitch shift (semitones, fractions allowed) combined with a speed change.
+    // Stretch by speed / ratio, then resample by `ratio`: the length ends up len / speed and the pitch moves by `semi`.
+    shift: function (ctx, buf, speed, semi, onProgress) {
+      var ratio = Math.pow(2, semi / 12), f = speed / ratio, nch = buf.numberOfChannels, c, chans = [];
+      for (c = 0; c < nch; c++) chans.push(buf.getChannelData(c));
+      var first = Math.abs(f - 1) < 1e-6
+        ? Promise.resolve({ chans: chans, length: chans[0].length })
+        : stretchChannels(chans, f, function (p) { if (onProgress) onProgress(p * 0.95); });
+      return first.then(function (r) {
+        var outLen = Math.max(1, Math.round(buf.length / speed));
+        var nb = ctx.createBuffer(nch, outLen, buf.sampleRate);
+        for (var ch = 0; ch < nch; ch++) {
+          var src = r.chans[ch], n = r.length, dst = new Float32Array(outLen);
+          if (Math.abs(ratio - 1) < 1e-9) { dst.set(src.subarray(0, Math.min(n, outLen))); }
+          else {
+            for (var i = 0; i < outLen; i++) {                       // cubic (Catmull-Rom) interpolation
+              var pos = i * ratio, i1 = Math.floor(pos), t = pos - i1;
+              if (i1 >= n - 1) break;
+              var y0 = src[i1 > 0 ? i1 - 1 : 0], y1 = src[i1], y2 = src[i1 + 1], y3 = src[i1 + 2 < n ? i1 + 2 : n - 1];
+              dst[i] = y1 + 0.5 * t * (y2 - y0 + t * (2 * y0 - 5 * y1 + 4 * y2 - y3 + t * (3 * (y1 - y2) + y3 - y0)));
+            }
+          }
+          nb.copyToChannel(dst, ch);
+        }
+        if (onProgress) onProgress(1);
+        return nb;
+      });
+    }
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = CT.stretch;
 })(typeof window !== 'undefined' ? window : globalThis);

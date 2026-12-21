@@ -53,7 +53,12 @@
       app: APP_ID,
       version: 1,
       song: songObj,
-      settings: { countInBars: p.countInBars, clickVolume: p.clickVolume, songVolume: p.songVolume, voiceVolume: p.voiceVolume, speed: p.speed || 1 },
+      settings: { countInBars: p.countInBars, clickVolume: p.clickVolume, songVolume: p.songVolume, voiceVolume: p.voiceVolume, speed: p.speed || 1, pitch: p.pitch || 0, clickPan: p.clickPan, songPan: p.songPan, voicePan: p.voicePan },
+      tracks: (p.tracks || []).map(function (ts, i) {
+        var t = A.tracks[i], o = { name: ts.name, offsetSec: ts.offsetSec, pitch: ts.pitch, volume: ts.volume, mute: ts.mute, pan: ts.pan };
+        if (t) { o.size = t.size; o.duration = t.duration; o.hash = t.hash; if (embed && t.bytes) { o.type = t.type || ''; o.encoding = 'base64'; o.data = toBase64(t.bytes); } }
+        return o;
+      }),
       cues: (p.cues || []).map(function (c) { return { bar: c.bar, label: c.label, lead: c.lead, style: c.style, custom: c.custom || undefined }; }),
       sections: p.sections.map(function (s) {
         return { bars: s.bars, toEnd: s.toEnd, bpm: s.bpm, num: s.num, den: s.den, offsetSec: s.offsetSec, pattern: s.pattern };
@@ -73,7 +78,12 @@
         file = new root.File([fromBase64(obj.song.data)], obj.song.name || 'song', { type: obj.song.type || '' });
       }
     }
-    return { project: CT.tl.normalizeProject(obj), songRef: ref, songFile: file };
+    var tracks = (Array.isArray(obj.tracks) ? obj.tracks : []).slice(0, CT.tl.MAX_TRACKS).map(function (t) {
+      var f = null;
+      if (t && t.data && t.encoding === 'base64') f = new root.File([fromBase64(t.data)], t.name || 'track', { type: t.type || '' });
+      return f;
+    });
+    return { project: CT.tl.normalizeProject(obj), songRef: ref, songFile: file, trackFiles: tracks };
   };
 
   // Compares the song a project was made with against the song that is loaded now.
@@ -110,7 +120,21 @@
     download(blob, base + '.clicktrack.json');
   };
 
-  // Renders click (left) and song (right) into two sample arrays.
+  // Renders everything as set in the project (volumes, pans, offsets, pitches) into a left and a right sample array.
+  // Pan: 0 keeps a source's stereo image; towards -1 / +1 its two channels are averaged onto that side.
+  function mixInto(oL, oR, at, srcL, srcR, pan, vol, n) {
+    var w = Math.abs(pan), i;
+    var from = at < 0 ? -at : 0;
+    n = Math.min(n, oL.length - at);
+    if (pan < 0) {
+      var a = 1 - w / 2, b = w / 2, d = 1 - w;
+      for (i = from; i < n; i++) { var l = srcL[i] * vol, r = srcR[i] * vol; oL[at + i] += a * l + b * r; oR[at + i] += d * r; }
+    } else {
+      var a2 = 1 - w, b2 = w / 2, d2 = 1 - w / 2;
+      for (i = from; i < n; i++) { var l2 = srcL[i] * vol, r2 = srcR[i] * vol; oL[at + i] += a2 * l2; oR[at + i] += d2 * r2 + b2 * l2; }
+    }
+  }
+
   IO.renderChannels = function (sr) {
     var S = CT.state, A = CT.audio, tl = S.tl, p = S.project;
     var rate = A.speed || 1;                       // everything is rendered in real (sped-up/slowed) time
@@ -119,6 +143,7 @@
     var totalSec = song ? lead + song.duration / rate : lead + (tl.lastTime + 1) / rate;
     var N = Math.ceil(totalSec * sr);
     var left = new Float32Array(N), right = new Float32Array(N);
+    var clickMono = new Float32Array(N);
 
     var i, ev, n;
     for (i = 0; i < tl.events.length; i++) {
@@ -127,7 +152,7 @@
       var smp = CT.synth.get(ev.kinds, CT.tl.clickDur(tl, ev, rate), sr);
       var start = Math.round((ev.time / rate + lead) * sr);
       n = Math.min(smp.length, N - start);
-      for (var k = 0; k < n; k++) left[start + k] += smp[k];
+      for (var k = 0; k < n; k++) clickMono[start + k] += smp[k];
     }
     var voice = new Float32Array(N);
     CT.tl.voiceEvents(tl, p, rate, A.voiceDur).forEach(function (ve) {
@@ -138,22 +163,29 @@
       for (var q2 = 0; q2 < vn; q2++) voice[vs + q2] += vd[q2];
     });
     var cv = p.clickVolume, vv = p.voiceVolume;
-    for (i = 0; i < N; i++) { var v = left[i] * cv + voice[i] * vv; left[i] = v > 1 ? 1 : v < -1 ? -1 : v; }
+    for (i = 0; i < N; i++) { var v = clickMono[i] * cv, u = voice[i] * vv; clickMono[i] = v > 1 ? 1 : v < -1 ? -1 : v; voice[i] = u > 1 ? 1 : u < -1 ? -1 : u; }
+    mixInto(left, right, 0, clickMono, clickMono, p.clickPan, 1, N);
+    mixInto(left, right, 0, voice, voice, p.voicePan, 1, N);
 
+    function stereoOf(buf) { return [buf.getChannelData(0), buf.numberOfChannels > 1 ? buf.getChannelData(1) : buf.getChannelData(0)]; }
     if (song) {
       var buf = A.activeBuffer();
       if (!buf) throw new Error('The song has not been prepared for this speed yet.');
-      var nch = buf.numberOfChannels, off = Math.round(lead * sr);
-      var chans = [];
-      for (var c = 0; c < nch; c++) chans.push(buf.getChannelData(c));
-      var sv = p.songVolume / nch;
-      n = Math.min(buf.length, N - off);
-      for (i = 0; i < n; i++) {
-        var sum = 0;
-        for (c = 0; c < nch; c++) sum += chans[c][i];
-        var q = sum * sv;
-        right[off + i] = q > 1 ? 1 : q < -1 ? -1 : q;
-      }
+      var sc = stereoOf(buf);
+      mixInto(left, right, Math.round(lead * sr), sc[0], sc[1], p.songPan, p.songVolume, buf.length);
+    }
+    (p.tracks || []).forEach(function (ts, i) {
+      var t = A.tracks[i];
+      if (!t || ts.mute) return;
+      var tb = A.trackBuffer(t);
+      if (!tb) throw new Error('Track ' + (i + 1) + ' has not been prepared for this speed and pitch yet.');
+      var tc = stereoOf(tb);
+      mixInto(left, right, Math.round((ts.offsetSec / rate + lead) * sr), tc[0], tc[1], ts.pan, ts.volume, tb.length);
+    });
+    for (i = 0; i < N; i++) {
+      var a = left[i], b = right[i];
+      left[i] = a > 1 ? 1 : a < -1 ? -1 : a;
+      right[i] = b > 1 ? 1 : b < -1 ? -1 : b;
     }
     return { left: left, right: right, sr: sr, seconds: N / sr };
   };

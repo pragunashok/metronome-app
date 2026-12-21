@@ -56,12 +56,30 @@
     };
   }
 
+  var MAX_TRACKS = 4;
+  function normalizeTrack(raw) {
+    raw = raw || {};
+    return {
+      name: String(raw.name || 'Track').slice(0, 60),
+      offsetSec: isFinite(+raw.offsetSec) ? clamp(Math.round(+raw.offsetSec * 1000) / 1000, -600, 600) : 0,
+      pitch: isFinite(+raw.pitch) ? clamp(Math.round(+raw.pitch * 100) / 100, -12, 12) : 0,
+      volume: isFinite(+raw.volume) && raw.volume !== null && raw.volume !== '' ? clamp(+raw.volume, 0, 1) : 1,
+      mute: !!raw.mute,
+      pan: isFinite(+raw.pan) ? clamp(Math.round(+raw.pan * 100) / 100, -1, 1) : 0
+    };
+  }
+
   function newProject() {
     return {
       countInBars: 0,
       clickVolume: 0.8,
       songVolume: 1,
       speed: 1,
+      pitch: 0,
+      clickPan: -1,
+      songPan: 1,
+      voicePan: -1,
+      tracks: [],
       voiceVolume: 1,
       cues: [],
       sections: [normalizeSection({ toEnd: true })]
@@ -77,6 +95,11 @@
       countInBars: clamp(Math.round(+st.countInBars || 0), 0, 16),
       clickVolume: isFinite(+st.clickVolume) && st.clickVolume !== undefined ? clamp(+st.clickVolume, 0, 1) : 0.8,
       speed: isFinite(+st.speed) && +st.speed > 0 ? clamp(Math.round(+st.speed * 1000) / 1000, 0.5, 2) : 1,
+      clickPan: isFinite(+st.clickPan) && st.clickPan !== null && st.clickPan !== '' ? clamp(+st.clickPan, -1, 1) : -1,
+      songPan: isFinite(+st.songPan) && st.songPan !== null && st.songPan !== '' ? clamp(+st.songPan, -1, 1) : 1,
+      voicePan: isFinite(+st.voicePan) && st.voicePan !== null && st.voicePan !== '' ? clamp(+st.voicePan, -1, 1) : (isFinite(+st.clickPan) && st.clickPan !== null && st.clickPan !== '' ? clamp(+st.clickPan, -1, 1) : -1),
+      tracks: (Array.isArray(raw.tracks) ? raw.tracks : []).slice(0, MAX_TRACKS).map(normalizeTrack),
+      pitch: isFinite(+st.pitch) ? clamp(Math.round(+st.pitch * 100) / 100, -12, 12) : 0,
       songVolume: isFinite(+st.songVolume) && st.songVolume !== undefined ? clamp(+st.songVolume, 0, 1) : 1,
       voiceVolume: isFinite(+st.voiceVolume) && st.voiceVolume !== undefined && st.voiceVolume !== null ? clamp(+st.voiceVolume, 0, 1) : 1,
       cues: (Array.isArray(raw.cues) ? raw.cues : []).map(normalizeCue).filter(Boolean),
@@ -327,7 +350,7 @@
     totalBars: totalBars, barBeatCount: barBeatCount, prefillCustom: prefillCustom, barStart: barStart, barAt: barAt, parseLabel: parseLabel, voiceEvents: voiceEvents, normalizeCue: normalizeCue,
     KINDS: KINDS, DENS: DENS, clamp: clamp,
     defaultBeat: defaultBeat, cleanPattern: cleanPattern,
-    normalizeSection: normalizeSection, newProject: newProject, normalizeProject: normalizeProject,
+    normalizeSection: normalizeSection, normalizeTrack: normalizeTrack, MAX_TRACKS: MAX_TRACKS, newProject: newProject, normalizeProject: normalizeProject,
     clickSeconds: clickSeconds, compute: compute,
     lowerBound: lowerBound, lastIndexAtOrBefore: lastIndexAtOrBefore,
     sectionAt: sectionAt, clickDur: clickDur

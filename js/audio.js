@@ -13,13 +13,17 @@
     clickVol: 0.8, songVol: 1, voiceVol: 1,
     muteClick: false, muteSong: false, muteVoice: false,
     voiceBuffers: {}, voicesReady: null,
-    splitPreview: false,   // preview as exported: click left, song right
+    splitPreview: true,    // the preview always uses the pans, as the export does
     loopOn: false,
-    speed: 1,              // applied speed multiplier (song buffer already stretched to match)
+    clickPan: -1, songPan: 1, voicePan: -1,
+    tracks: [],            // backing tracks (audio side), index-aligned with project.tracks; null = audio not loaded
+    speed: 1,
+    pitch: 0,              // applied pitch shift of the song in semitones (the click is not shifted)              // applied speed multiplier (song buffer already stretched to match)
     onFrame: null, onState: null
   };
 
-  var clickGain, songGain, clickPan, songPan, voiceGain;
+  var clickGain, songGain, clickBus, songBus, voiceBus, voiceGain;
+  var trackSrcs = [];             // running backing-track sources
   var planEvents = [];            // clicks + spoken cue clips, sorted by song time
   var songSrc = null;
   var stretchCache = {};          // speed key -> stretched AudioBuffer of the current song
@@ -31,15 +35,33 @@
   var timer = null, raf = null;
   var LOOKAHEAD_MS = 25, AHEAD = 0.15;
 
+  // A pan bus: stereo in -> stereo out. pan -1..1. At 0 the stereo image is untouched; towards a side the
+  // two channels are folded (averaged) onto that side, so +/-1 puts the mono sum of the source on one channel.
+  function makeBus() {
+    var c = A.ctx, inp = c.createGain(), sp = c.createChannelSplitter(2), mg = c.createChannelMerger(2);
+    inp.channelCount = 2; inp.channelCountMode = 'explicit'; inp.channelInterpretation = 'speakers';
+    var g = { ll: c.createGain(), rl: c.createGain(), lr: c.createGain(), rr: c.createGain() };
+    inp.connect(sp);
+    sp.connect(g.ll, 0); sp.connect(g.rl, 1); sp.connect(g.lr, 0); sp.connect(g.rr, 1);
+    g.ll.connect(mg, 0, 0); g.rl.connect(mg, 0, 0); g.lr.connect(mg, 0, 1); g.rr.connect(mg, 0, 1);
+    mg.connect(c.destination);
+    function setPan(p) {
+      var w = Math.abs(p);
+      if (p < 0) { g.ll.gain.value = 1 - w / 2; g.rl.gain.value = w / 2; g.lr.gain.value = 0; g.rr.gain.value = 1 - w; }
+      else { g.ll.gain.value = 1 - w; g.rl.gain.value = 0; g.lr.gain.value = w / 2; g.rr.gain.value = 1 - w / 2; }
+    }
+    setPan(0);
+    return { input: inp, setPan: setPan, dispose: function () { try { inp.disconnect(); mg.disconnect(); } catch (e) {} } };
+  }
+
   A.ensure = function () {
     if (!A.ctx) {
       var AC = root.AudioContext || root.webkitAudioContext;
       try { A.ctx = new AC({ sampleRate: 44100 }); } catch (e) { A.ctx = new AC(); }
       clickGain = A.ctx.createGain(); songGain = A.ctx.createGain();
-      clickPan = A.ctx.createStereoPanner(); songPan = A.ctx.createStereoPanner();
+      clickBus = makeBus(); songBus = makeBus(); voiceBus = makeBus();
       voiceGain = A.ctx.createGain();
-      clickGain.connect(clickPan); songGain.connect(songPan); voiceGain.connect(clickPan);
-      clickPan.connect(A.ctx.destination); songPan.connect(A.ctx.destination);
+      clickGain.connect(clickBus.input); songGain.connect(songBus.input); voiceGain.connect(voiceBus.input);
       A.applyVolumes();
       A.loadVoices();
     }
@@ -52,9 +74,68 @@
     clickGain.gain.value = A.muteClick ? 0 : A.clickVol;
     voiceGain.gain.value = A.muteVoice ? 0 : A.voiceVol;
     songGain.gain.value = A.muteSong ? 0 : A.songVol;
-    clickPan.pan.value = A.splitPreview ? -1 : 0;
-    songPan.pan.value = A.splitPreview ? 1 : 0;
+    clickBus.setPan(A.splitPreview ? A.clickPan : 0);
+    songBus.setPan(A.splitPreview ? A.songPan : 0);
+    voiceBus.setPan(A.splitPreview ? A.voicePan : 0);
+    A.tracks.forEach(function (t, i) {
+      var s = CT.state.project.tracks[i];
+      if (!t || !s) return;
+      t.gain.gain.value = s.mute ? 0 : s.volume;
+      t.bus.setPan(A.splitPreview ? s.pan : 0);
+    });
   };
+
+  // ---------- backing tracks ----------
+  // Decodes a file into a track object. Add it to A.tracks yourself (and its settings to project.tracks).
+  A.makeTrack = function (file) {
+    A.ensure();
+    return file.arrayBuffer().then(function (ab) {
+      return CT.io.hashBuffer(ab).then(function (hash) {
+        return decode(ab.slice(0)).then(function (buf) {
+          var t = { name: file.name, size: file.size, hash: hash, bytes: ab, type: file.type || '', buffer: buf,
+                    duration: buf.duration, peaks: CT.wave.computePeaks(buf), cache: {}, order: [], applied: 0 };
+          t.gain = A.ctx.createGain();
+          t.bus = makeBus();
+          t.gain.connect(t.bus.input);
+          return t;
+        });
+      });
+    });
+  };
+  A.disposeTrack = function (t) {
+    if (!t) return;
+    stopTrackSrcs();
+    try { t.gain.disconnect(); } catch (e) {}
+    t.bus.dispose();
+  };
+  function tsettings(i) { return CT.state.project.tracks[i] || { offsetSec: 0, pitch: 0 }; }
+  A.trackBuffer = function (t) {
+    if (!t) return null;
+    if (A.speed === 1 && !t.applied) return t.buffer;
+    return t.cache[skey(A.speed, t.applied)] || null;
+  };
+  function stopTrackSrcs() {
+    trackSrcs.forEach(function (s) { try { s.stop(); } catch (e) {} try { s.disconnect(); } catch (e2) {} });
+    trackSrcs = [];
+  }
+  // Starts every track for a pass: song position p is heard at context time startCtx; the pass ends at endCtx (or never).
+  function startTracks(p, startCtx, endCtx) {
+    var r = A.speed;
+    A.tracks.forEach(function (t, i) {
+      var buf = A.trackBuffer(t);
+      if (!buf) return;
+      var tt = p - (tsettings(i).offsetSec || 0), at = startCtx, off;
+      if (tt < 0) { at = startCtx - tt / r; off = 0; } else { off = tt / r; }
+      if (off >= buf.duration - 1e-4) return;
+      if (endCtx !== null && endCtx !== undefined && at >= endCtx) return;
+      var s = A.ctx.createBufferSource();
+      s.buffer = buf; s.connect(t.gain);
+      s.start(at, off);
+      if (endCtx !== null && endCtx !== undefined) s.stop(endCtx);
+      trackSrcs.push(s);
+      s.onended = function () { var k = trackSrcs.indexOf(s); if (k >= 0) trackSrcs.splice(k, 1); try { s.disconnect(); } catch (e) {} };
+    });
+  }
 
   function b64ToBuf(b64) {
     var bin = root.atob(b64), u = new Uint8Array(bin.length);
@@ -94,7 +175,7 @@
     return file.arrayBuffer().then(function (ab) {
       return CT.io.hashBuffer(ab).then(function (hash) {
         return decode(ab.slice(0)).then(function (buf) {
-          stretchCache = {}; A.speed = 1;
+          stretchCache = {}; A.speed = 1; A.pitch = 0; A.tracks.forEach(function (t) { if (t) { t.cache = {}; t.order = []; t.applied = 0; } });
           A.song = {
             name: file.name, size: file.size, hash: hash, bytes: ab, type: file.type || '',
             buffer: buf, duration: buf.duration, peaks: CT.wave.computePeaks(buf)
@@ -111,42 +192,70 @@
     return tl.events.length ? tl.lastTime + 0.6 : 0;
   };
 
-  function skey(v) { return (Math.round(v * 1000) / 1000).toFixed(3); }
+  function skey(v, p) { return (Math.round(v * 1000) / 1000).toFixed(3) + '|' + (Math.round((p || 0) * 100) / 100).toFixed(2); }
 
   // Buffer that is actually played at the applied speed (null if it has not been computed yet).
   A.activeBuffer = function () {
     if (!A.song) return null;
-    if (A.speed === 1) return A.song.buffer;
-    return stretchCache[skey(A.speed)] || null;
+    if (A.speed === 1 && !A.pitch) return A.song.buffer;
+    return stretchCache[skey(A.speed, A.pitch)] || null;
   };
 
-  // Applies a new speed. Resolves when audio is ready (song stretched, if there is one).
-  // onProgress(0..1) is called while stretching. Resolves to the speed that is now applied.
-  A.setSpeed = function (v, onProgress) {
+  // True when speed, song pitch and every track's pitch are already what is playing.
+  A.isApplied = function (v, p) {
+    if (A.speed !== v || A.pitch !== p) return false;
+    return A.tracks.every(function (t, i) { return !t || t.applied === (tsettings(i).pitch || 0); });
+  };
+
+  // Applies a new speed and pitches (song pitch p, and each track's own pitch from the project).
+  // Resolves when everything that has to be stretched is ready. onProgress(0..1) is called meanwhile.
+  A.setSpeed = function (v, onProgress, pitch) {
     v = Math.min(2, Math.max(0.5, Math.round(v * 1000) / 1000));
+    var p = pitch === undefined ? A.pitch : Math.min(12, Math.max(-12, Math.round(pitch * 100) / 100));
     var wasPlaying = A.playing, pos = A.currentPos();
-    if (!A.song || v === 1 || stretchCache[skey(v)]) {
+    var jobs = [], song = A.song;
+    if (song && (v !== 1 || p) && !stretchCache[skey(v, p)]) jobs.push({ buf: song.buffer, p: p, done: function (nb) {
+      var keys = Object.keys(stretchCache);
+      if (keys.length >= 3) delete stretchCache[keys[0]];
+      stretchCache[skey(v, p)] = nb;
+    } });
+    var tpitch = A.tracks.map(function (t, i) { return Math.min(12, Math.max(-12, tsettings(i).pitch || 0)); });
+    A.tracks.forEach(function (t, i) {
+      var tp = tpitch[i];
+      if (t && (v !== 1 || tp) && !t.cache[skey(v, tp)]) jobs.push({ buf: t.buffer, p: tp, done: function (nb) {
+        var k = skey(v, tp);
+        t.cache[k] = nb; t.order.push(k);
+        while (t.order.length > 2) delete t.cache[t.order.shift()];
+      }, owner: t });
+    });
+    if (!jobs.length) {
       if (wasPlaying) halt();
       A.playhead = pos;
-      A.speed = v;
+      A.speed = v; A.pitch = p;
+      A.tracks.forEach(function (t, i) { if (t) t.applied = tpitch[i]; });
       if (wasPlaying) A.start(); else if (A.onFrame) A.onFrame(A.playhead);
       return Promise.resolve(v);
     }
     A.ensure();
     if (wasPlaying) { A.playhead = pos; halt(); if (A.onState) A.onState(); }
-    var song = A.song, key = skey(v);
-    return CT.stretch.buffer(A.ctx, song.buffer, v, onProgress).then(function (nb) {
-      if (A.song !== song) return A.speed;            // another song was loaded meanwhile
-      var keys = Object.keys(stretchCache);
-      if (keys.length >= 3) delete stretchCache[keys[0]];
-      stretchCache[key] = nb;
-      return v;
-    });
+    var n = 0;
+    function next() {
+      if (n >= jobs.length) return Promise.resolve(v);
+      var j = jobs[n], base = n / jobs.length;
+      return CT.stretch.shift(A.ctx, j.buf, v, j.p, function (q) { if (onProgress) onProgress(base + q / jobs.length); }).then(function (nb) {
+        if (A.song !== song) return v;                           // another song was loaded meanwhile
+        if (!j.owner || A.tracks.indexOf(j.owner) >= 0) j.done(nb);
+        n++;
+        return next();
+      });
+    }
+    return next();
   };
 
-  // Makes the already-computed speed take effect and resumes playback if needed.
-  A.commitSpeed = function (v, resume) {
-    A.speed = v;
+  // Makes the already-computed speed and pitches take effect and resumes playback if needed.
+  A.commitSpeed = function (v, resume, pitch) {
+    A.speed = v; if (pitch !== undefined) A.pitch = pitch;
+    A.tracks.forEach(function (t, i) { if (t) t.applied = Math.min(12, Math.max(-12, tsettings(i).pitch || 0)); });
     if (resume) A.start(); else if (A.onFrame) A.onFrame(A.playhead);
   };
 
@@ -252,6 +361,7 @@
       if (passEnd > now + AHEAD) break;
       passBase = passEnd;
       passStartSong = loopRange.start;
+      startTracks(loopRange.start, passEnd, passEnd + (loopRange.end - loopRange.start) / A.speed);
       idx = CT.tl.lowerBound(ev, loopRange.start - 1e-9);
     }
     pruneNodes();
@@ -270,6 +380,7 @@
     clearTimeout(timer);
     cancelAnimationFrame(raf);
     stopSong();
+    stopTrackSrcs();
     nodes.forEach(function (n) { try { n.s.stop(); } catch (e) {} });
     nodes = [];
   }
@@ -297,6 +408,7 @@
     p0 = p;
     A.playing = true;
     startSong(p, t0);
+    startTracks(p, t0, loopRange ? t0 + (loopRange.end - p) / A.speed : null);
     passBase = t0; passStartSong = p;
     A.planVoice();
     idx = CT.tl.lowerBound(planEvents, p - 1e-9);
@@ -344,7 +456,13 @@
     if (loopRange) {
       var nr = A.loopRangeFor(CT.state.sel);
       if (!nr || pos < nr.start || pos >= nr.end) { A.playhead = nr ? nr.start : pos; halt(); A.start(); return; }
+      var changed = nr.start !== loopRange.start || nr.end !== loopRange.end;
       loopRange = nr;
+      if (changed && A.tracks.length) {
+        stopTrackSrcs();
+        var T = now + 0.03, pT = pos + 0.03 * A.speed;
+        startTracks(pT, T, T + (nr.end - pT) / A.speed);
+      }
       if (songSrc) {
         songSrc.loopStart = Math.max(0, nr.start) / A.speed;
         songSrc.loopEnd = (A.song ? Math.min(A.song.duration, nr.end) : nr.end) / A.speed;

@@ -239,6 +239,112 @@
     });
   }
 
+  // ---------- backing tracks ----------
+  function trackCountText() {
+    var n = S.project.tracks.length;
+    $('trkCount').textContent = '(' + n + ' of ' + TL.MAX_TRACKS + ')';
+    $('trkAdd').disabled = n >= TL.MAX_TRACKS;
+  }
+  function numInput(val, step, w) {
+    var i = document.createElement('input'); i.type = 'number'; i.step = step; i.value = val; i.style.width = w; return i;
+  }
+  function btn(txt, title, fn) {
+    var b = document.createElement('button'); b.type = 'button'; b.textContent = txt; if (title) b.title = title;
+    b.addEventListener('click', fn); return b;
+  }
+  function lab(txt, ...kids) {
+    var l = document.createElement('label'); l.className = 'inline'; l.appendChild(document.createTextNode(txt + ' '));
+    kids.forEach(function (k) { l.appendChild(typeof k === 'string' ? document.createTextNode(k) : k); });
+    return l;
+  }
+  function pitchText(v) { return (+v).toFixed(2).replace(/\.?0+$/, '') || '0'; }
+  function setTrackPitch(i, v) {
+    var ts = S.project.tracks[i];
+    ts.pitch = TL.clamp(Math.round((+v || 0) * 100) / 100, -12, 12);
+    renderTracks();
+    saveLocal();
+    return requestSpeed(S.project.speed || 1);
+  }
+  function renderTracks() {
+    var box = $('trkList');
+    box.innerHTML = '';
+    trackCountText();
+    if (W.refresh) W.refresh();
+    S.project.tracks.forEach(function (ts, i) {
+      var t = A.tracks[i], row = document.createElement('div');
+      row.className = 'trk' + (t ? '' : ' missing');
+      var nm = document.createElement('span'); nm.className = 'trkname';
+      nm.textContent = (i + 1) + '. ' + ts.name + (t ? '' : '  (audio not loaded)');
+      nm.title = ts.name + (t ? ' · ' + fmtTime(t.duration) : '');
+      row.appendChild(nm);
+      row.appendChild(btn(t ? 'Replace…' : 'Load audio…', 'Choose the audio file for this track', function () { pickTrackFile(i); }));
+      row.appendChild(btn('Remove', 'Remove this track from the project', function () { removeTrack(i); }));
+
+      var off = numInput(Math.round(ts.offsetSec * 1000), 10, '6.5em');
+      off.title = 'Positive: the track starts later. Negative: it skips into its beginning.';
+      off.addEventListener('change', function () {
+        var v = parseFloat(off.value);
+        ts.offsetSec = isFinite(v) ? TL.clamp(Math.round(v) / 1000, -600, 600) : 0;
+        off.value = Math.round(ts.offsetSec * 1000);
+        saveLocal(); W.draw(); if (A.playing) A.restart();
+      });
+      row.appendChild(lab('Offset', off, 'ms'));
+
+      var pn = numInput(pitchText(ts.pitch), 0.1, '4.6em'); pn.min = -12; pn.max = 12;
+      pn.addEventListener('change', function () { var v = parseFloat(pn.value); setTrackPitch(i, isFinite(v) ? v : 0); });
+      var pl = document.createElement('span'); pl.className = 'inline';
+      pl.appendChild(btn('\u2212', 'Down one semitone', function () { setTrackPitch(i, ts.pitch - 1); }));
+      pl.appendChild(document.createTextNode(' ')); pl.appendChild(pn); pl.appendChild(document.createTextNode(' '));
+      pl.appendChild(btn('+', 'Up one semitone', function () { setTrackPitch(i, ts.pitch + 1); }));
+      pl.appendChild(document.createTextNode(' semitones '));
+      pl.appendChild(btn('0', 'Back to the original pitch', function () { setTrackPitch(i, 0); }));
+      var pw = document.createElement('label'); pw.className = 'inline'; pw.appendChild(document.createTextNode('Pitch ')); pw.appendChild(pl);
+      row.appendChild(pw);
+
+      var vol = document.createElement('input'); vol.type = 'range'; vol.className = 'short'; vol.min = 0; vol.max = 100; vol.value = Math.round(ts.volume * 100);
+      vol.addEventListener('input', function () { ts.volume = vol.value / 100; A.applyVolumes(); saveLocal(); });
+      row.appendChild(lab('Volume', vol));
+      var mu = document.createElement('input'); mu.type = 'checkbox'; mu.checked = ts.mute;
+      mu.addEventListener('change', function () { ts.mute = mu.checked; A.applyVolumes(); saveLocal(); W.draw(); });
+      row.appendChild(lab('', mu, ' mute'));
+      var pan = document.createElement('input'); pan.type = 'range'; pan.className = 'short'; pan.min = -100; pan.max = 100; pan.value = Math.round(ts.pan * 100);
+      pan.title = '-100 fully left, +100 fully right. Used in the export.';
+      pan.addEventListener('input', function () { ts.pan = pan.value / 100; A.applyVolumes(); saveLocal(); });
+      pan.addEventListener('dblclick', function () { pan.value = 0; ts.pan = 0; A.applyVolumes(); saveLocal(); });
+      row.appendChild(lab('Pan', pan));
+      box.appendChild(row);
+    });
+  }
+  var trackSlot = -1;
+  function pickTrackFile(i) { trackSlot = i; $('trkFile').click(); }
+  function loadTrackFile(file) {
+    var slot = trackSlot; trackSlot = -1;
+    var adding = slot < 0;
+    if (adding && S.project.tracks.length >= TL.MAX_TRACKS) { setMsg('A project can have up to ' + TL.MAX_TRACKS + ' backing tracks.', 'err'); return; }
+    A.pause();
+    setMsg('Decoding ' + file.name + '…', 'ok');
+    A.makeTrack(file).then(function (t) {
+      if (adding) {
+        A.tracks.push(t);
+        S.project.tracks.push(TL.normalizeTrack({ name: file.name }));
+      } else {
+        A.disposeTrack(A.tracks[slot]);
+        A.tracks[slot] = t;
+        S.project.tracks[slot].name = file.name;
+      }
+      renderTracks(); A.applyVolumes(); saveLocal();
+      setMsg('Loaded ' + file.name + ' (' + fmtTime(t.duration) + ').', 'ok');
+      return requestSpeed(S.project.speed || 1);
+    }).catch(function (e) { setMsg('Could not read that audio file: ' + (e && e.message ? e.message : 'unsupported format'), 'err'); });
+  }
+  function removeTrack(i) {
+    A.pause();
+    A.disposeTrack(A.tracks[i]);
+    A.tracks.splice(i, 1);
+    S.project.tracks.splice(i, 1);
+    renderTracks(); saveLocal();
+  }
+
   // ---------- voice cues ----------
   function cueWordList() {
     return Object.keys(CT.voiceClips || {}).filter(function (k) { return !/^\d+$/.test(k); });
@@ -414,20 +520,28 @@
   // ---------- speed ----------
   var speedToken = 0, speedResume = false;
   function showSpeed(v) { $('speedRange').value = v; $('speedNum').value = (+v).toFixed(2); }
+  function showPitch(v) { $('pitchRange').value = v; $('pitchNum').value = (+v).toFixed(2).replace(/\.?0+$/, '') || '0'; }
+  function requestPitch(v) {
+    S.project.pitch = TL.clamp(Math.round((+v || 0) * 100) / 100, -12, 12);
+    showPitch(S.project.pitch);
+    return requestSpeed(S.project.speed || 1);
+  }
   function requestSpeed(v) {
     v = TL.clamp(Math.round((+v || 1) * 1000) / 1000, 0.5, 2);
+    var pt = S.project.pitch || 0;
     S.project.speed = v;
-    showSpeed(v);
+    showSpeed(v); showPitch(pt);
     saveLocal();
     var tok = ++speedToken;
     if (A.playing) speedResume = true;
-    var needs = !!A.song && v !== 1;
-    if (needs) { $('btnPlay').disabled = true; $('btnExport').disabled = true; $('speedMsg').textContent = 'Preparing song at ' + v.toFixed(2) + '×…'; }
+    var tp = S.project.tracks.some(function (t) { return t.pitch; });
+    var needs = (!!A.song || A.tracks.some(Boolean)) && (v !== 1 || pt !== 0 || tp);
+    if (needs) { $('btnPlay').disabled = true; $('btnExport').disabled = true; $('speedMsg').textContent = 'Preparing song…'; }
     return A.setSpeed(v, function (p) {
-      if (tok === speedToken) $('speedMsg').textContent = 'Preparing song at ' + v.toFixed(2) + '×… ' + Math.round(p * 100) + '%';
-    }).then(function (done) {
+      if (tok === speedToken) $('speedMsg').textContent = 'Preparing song… ' + Math.round(p * 100) + '%';
+    }, pt).then(function (done) {
       if (tok !== speedToken) return;               // a newer request replaced this one
-      if (A.speed !== done) A.commitSpeed(done, speedResume);
+      if (!A.isApplied(done, pt)) A.commitSpeed(done, speedResume, pt);
       speedResume = false;
       $('btnPlay').disabled = false; $('btnExport').disabled = false;
       $('speedMsg').textContent = '';
@@ -435,7 +549,7 @@
       if (tok !== speedToken) return;
       $('btnPlay').disabled = false; $('btnExport').disabled = false;
       $('speedMsg').textContent = '';
-      setMsg('Could not change the speed: ' + (e && e.message ? e.message : e), 'err');
+      setMsg('Could not prepare the song: ' + (e && e.message ? e.message : e), 'err');
     });
   }
 
@@ -448,6 +562,10 @@
     $('songVol').value = Math.round(p.songVolume * 100);
     $('countIn').value = String(p.countInBars);
     A.clickVol = p.clickVolume; A.songVol = p.songVolume;
+    $('clickPan').value = Math.round(p.clickPan * 100); $('songPan').value = Math.round(p.songPan * 100);
+    $('cuePan').value = Math.round(p.voicePan * 100);
+    A.clickPan = p.clickPan; A.songPan = p.songPan; A.voicePan = p.voicePan;
+    renderTracks();
     A.applyVolumes();
   }
 
@@ -455,12 +573,20 @@
     file.text().then(function (txt) {
       var r = IO.parseProject(txt);
       A.pause();
-      if (!r.songFile) return r;
-      $('songInfo').className = 'hint';
-      $('songInfo').textContent = 'Decoding the song stored in the project…';
-      return A.loadSong(r.songFile).then(function () { return r; });
+      var songStep = Promise.resolve();
+      if (r.songFile) {
+        $('songInfo').className = 'hint';
+        $('songInfo').textContent = 'Decoding the song stored in the project…';
+        songStep = A.loadSong(r.songFile);
+      }
+      return songStep.then(function () {
+        return Promise.all(r.trackFiles.map(function (f) { return f ? A.makeTrack(f) : null; }));
+      }).then(function (objs) { r.trackObjs = objs; return r; });
     }).then(function (r) {
+      A.tracks.forEach(function (t) { A.disposeTrack(t); });
+      A.tracks = r.project.tracks.map(function (ts, i) { return r.trackObjs[i] || null; });
       S.project = r.project; S.songRef = r.songRef; S.sel = 0;
+      S.tl = TL.compute(S.project, A.song ? A.song.duration : 0);   // keep the timeline in step before anything redraws
       renderCues();
       syncSettingsUI();
       rebuild();
@@ -518,7 +644,7 @@
           $('exportProg').value = p * 100;
           $('exportMsg').textContent = 'Encoding… ' + Math.round(p * 100) + '%';
         }).then(function (r) {
-          setMsg('Exported ' + fmtTime(r.seconds) + ' (' + (r.bytes / 1048576).toFixed(1) + ' MB). Left channel = click, right channel = song.', 'ok');
+          setMsg('Exported ' + fmtTime(r.seconds) + ' (' + (r.bytes / 1048576).toFixed(1) + ' MB). Pan, volume and pitch are as set in the project.', 'ok');
         }).catch(function (e) {
           setMsg('Export failed: ' + e.message, 'err');
         }).then(function () {
@@ -527,6 +653,18 @@
         });
       }, 30);
     });
+
+    // backing tracks
+    makeCollapsible('trkPanel', 'trkToggle', 'clicktrack-tracks-collapsed', 'the Backing tracks panel');
+    $('trkAdd').addEventListener('click', function () { pickTrackFile(-1); });
+    $('trkFile').addEventListener('change', function () { if (this.files[0]) loadTrackFile(this.files[0]); this.value = ''; });
+    $('clickPan').addEventListener('input', function () { S.project.clickPan = this.value / 100; A.clickPan = S.project.clickPan; A.applyVolumes(); saveLocal(); });
+    $('songPan').addEventListener('input', function () { S.project.songPan = this.value / 100; A.songPan = S.project.songPan; A.applyVolumes(); saveLocal(); });
+    $('cuePan').addEventListener('input', function () { S.project.voicePan = this.value / 100; A.voicePan = S.project.voicePan; A.applyVolumes(); saveLocal(); });
+    $('cuePan').addEventListener('dblclick', function () { this.value = 0; this.dispatchEvent(new Event('input')); });
+    makeCollapsible('mixPanel', 'mixToggle', 'clicktrack-mix-collapsed', 'the Mix panel');
+    $('clickPan').addEventListener('dblclick', function () { this.value = 0; this.dispatchEvent(new Event('input')); });
+    $('songPan').addEventListener('dblclick', function () { this.value = 0; this.dispatchEvent(new Event('input')); });
 
     // transport
     $('btnPlay').addEventListener('click', function () { A.toggle(); });
@@ -547,6 +685,16 @@
       requestSpeed(v);
     });
     $('speedReset').addEventListener('click', function () { requestSpeed(1); });
+    $('pitchRange').addEventListener('input', function () { $('pitchNum').value = (+this.value).toString(); });
+    $('pitchRange').addEventListener('change', function () { requestPitch(+this.value); });
+    $('pitchNum').addEventListener('change', function () {
+      var v = parseFloat(this.value);
+      if (!isFinite(v)) { showPitch(S.project.pitch || 0); return; }
+      requestPitch(v);
+    });
+    $('pitchDown').addEventListener('click', function () { requestPitch((S.project.pitch || 0) - 1); });
+    $('pitchUp').addEventListener('click', function () { requestPitch((S.project.pitch || 0) + 1); });
+    $('pitchReset').addEventListener('click', function () { requestPitch(0); });
     $('follow').addEventListener('change', function () { W.follow = this.checked; });
     $('loopSec').addEventListener('change', function () { A.loopOn = this.checked; if (A.playing) A.restart(); });
 
@@ -680,7 +828,6 @@
     });
     $('muteClick').addEventListener('change', function () { A.muteClick = this.checked; A.applyVolumes(); });
     $('muteSong').addEventListener('change', function () { A.muteSong = this.checked; A.applyVolumes(); });
-    $('splitPrev').addEventListener('change', function () { A.splitPreview = this.checked; A.applyVolumes(); });
     $('countIn').addEventListener('change', function () { S.project.countInBars = +this.value; rebuild(); });
 
     // section list actions
@@ -864,6 +1011,7 @@
 
   // ---------- start ----------
   loadLocal();
+  A.tracks = S.project.tracks.map(function () { return null; });
   S.tl = TL.compute(S.project, 0);
   W.init($('wfScroll'), $('wfSpacer'), $('wfCanvas'));
   wire();

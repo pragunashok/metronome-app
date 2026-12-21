@@ -7,6 +7,8 @@
 
   var W = CT.wave = { pps: 60, follow: true, onSeek: null };
   var scroll, spacer, canvas;
+  var MAIN_H = 230, LANE_H = Math.round(MAIN_H / 3);          // backing-track lanes are a third of the main height
+  var LANE_COLORS = ['#58b36a', '#c97bd1', '#e0a43a', '#4fb8c9'];
 
   W.computePeaks = function (buf) {
     var len = buf.length, nb = Math.ceil(len / BIN);
@@ -100,7 +102,10 @@
     if (!canvas || !CT.state || !CT.state.tl) return;
     var A = CT.audio, tl = CT.state.tl, S = CT.state;
     var dpr = root.devicePixelRatio || 1;
-    var w = canvas.clientWidth, h = canvas.clientHeight;
+    var nLanes = S.project && S.project.tracks ? S.project.tracks.length : 0;
+    var wantH = (MAIN_H + nLanes * LANE_H) + 'px';
+    if (canvas.style.height !== wantH) canvas.style.height = wantH;
+    var w = canvas.clientWidth, h = canvas.clientHeight, mh = MAIN_H;
     if (!w || !h) return;
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
       canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
@@ -113,7 +118,7 @@
     var pps = W.pps, origin = W.origin(), x0 = scroll.scrollLeft;
     var tA = origin + x0 / pps, tB = tA + w / pps;
     function X(t) { return (t - origin) * pps - x0; }
-    var RULER = 36, top = RULER + 2, mid = top + (h - top) / 2, half = (h - top) / 2 - 3;
+    var RULER = 36, top = RULER + 2, mid = top + (mh - top) / 2, half = (mh - top) / 2 - 3;
 
     // selected section tint
     var sel = S.sel;
@@ -125,7 +130,7 @@
     }
 
     // area before the song starts (count-in)
-    if (tA < 0) { g.fillStyle = 'rgba(255,255,255,0.04)'; g.fillRect(0, RULER, Math.min(w, X(0)), h - RULER); }
+    if (tA < 0) { g.fillStyle = 'rgba(255,255,255,0.04)'; g.fillRect(0, RULER, Math.min(w, X(0)), mh - RULER); }
 
     // waveform
     g.fillStyle = '#3f86c9';
@@ -159,9 +164,39 @@
       var col = e.kinds.indexOf('high') >= 0 ? '#f28a3a' : e.kinds.indexOf('medium') >= 0 ? '#e8d33a' : e.kinds.indexOf('low') >= 0 ? '#78c4e0' : '#666b75';
       g.globalAlpha = (e.countIn ? 0.45 : 1) * (down ? 0.95 : 0.55);
       g.fillStyle = col;
-      g.fillRect(x, top, down ? 2 : 1, h - top);
+      g.fillRect(x, top, down ? 2 : 1, mh - top);
+      if (nLanes) { g.globalAlpha = down ? 0.28 : 0.12; g.fillRect(x, mh, down ? 2 : 1, h - mh); }
     }
     g.globalAlpha = 1;
+
+    // backing-track lanes (same time scale, zoom and scroll as the main waveform)
+    for (var li = 0; li < nLanes; li++) {
+      var ts = S.project.tracks[li], tr = A.tracks[li], y0 = mh + li * LANE_H;
+      g.fillStyle = li % 2 ? '#13161b' : '#0f1115'; g.fillRect(0, y0, w, LANE_H);
+      if (tA < ts.offsetSec) { g.fillStyle = 'rgba(255,255,255,0.03)'; g.fillRect(0, y0, Math.max(0, Math.min(w, X(ts.offsetSec))), LANE_H); }
+      g.fillStyle = '#2a2e37'; g.fillRect(0, y0, w, 1);
+      var lmid = y0 + LANE_H / 2, lhalf = LANE_H / 2 - 5;
+      g.fillStyle = LANE_COLORS[li % LANE_COLORS.length];
+      g.globalAlpha = ts.mute ? 0.3 : 0.9;
+      if (tr && tr.peaks) {
+        var TP = tr.peaks, tdur = tr.duration, toff = ts.offsetSec || 0;
+        for (var lx = 0; lx < w; lx++) {
+          var la = tA + lx / pps - toff, lb = tA + (lx + 1) / pps - toff;
+          if (lb < 0 || la > tdur) continue;
+          var j0 = Math.max(0, Math.floor(la * TP.sr / TP.bin)), j1 = Math.min(TP.nb - 1, Math.floor(lb * TP.sr / TP.bin));
+          var lmn = 1, lmx = -1;
+          for (var jj = j0; jj <= j1; jj++) { if (TP.mins[jj] < lmn) lmn = TP.mins[jj]; if (TP.maxs[jj] > lmx) lmx = TP.maxs[jj]; }
+          if (lmn > lmx) continue;
+          g.fillRect(lx, lmid - lmx * lhalf, 1, Math.max(1, (lmx - lmn) * lhalf));
+        }
+      }
+      g.globalAlpha = 1;
+      g.font = '11px system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+      var ltxt = (li + 1) + '. ' + ts.name + (tr ? '' : '  (audio not loaded)') + (ts.offsetSec ? '  ·  offset ' + Math.round(ts.offsetSec * 1000) + ' ms' : '') + (ts.mute ? '  ·  muted' : '');
+      var lw = g.measureText(ltxt).width + 10;
+      g.fillStyle = 'rgba(16,18,22,0.78)'; g.fillRect(2, y0 + 3, lw, 15);
+      g.fillStyle = LANE_COLORS[li % LANE_COLORS.length]; g.fillText(ltxt, 7, y0 + 11);
+    }
 
     // ruler
     g.fillStyle = '#1b1e24'; g.fillRect(0, 0, w, RULER);
@@ -178,8 +213,10 @@
       var sx = Math.round(X(tl.starts[k]));
       if (sx < -200 || sx > w) continue;
       var s = S.project.sections[k];
+      if (!s) continue;
       g.fillStyle = k === sel ? '#ffd23d' : '#e8eaed';
-      g.fillRect(sx, 0, 2, h);
+      g.fillRect(sx, 0, 2, mh);
+      if (nLanes) { g.globalAlpha = 0.35; g.fillRect(sx, mh, 1, h - mh); g.globalAlpha = 1; }
       var txt = 'S' + (k + 1) + '  ' + (Math.round(s.bpm * 100) / 100) + ' BPM  ' + s.num + '/' + s.den;
       var tw = g.measureText(txt).width + 8;
       g.fillStyle = k === sel ? '#ffd23d' : '#2e333d';
@@ -197,11 +234,11 @@
       var cx = Math.round(X(ct));
       if (cx < -300 || cx > w) continue;
       g.strokeStyle = '#4fd1c5'; g.lineWidth = 1;
-      g.beginPath(); g.moveTo(cx + 0.5, 36); g.lineTo(cx + 0.5, h); g.stroke();
+      g.beginPath(); g.moveTo(cx + 0.5, 36); g.lineTo(cx + 0.5, mh); g.stroke();
       var ctxt = '🎤 ' + (cues[ci].label || '(no label)');
       var cw = g.measureText(ctxt).width + 8;
-      g.fillStyle = '#1d5f59'; g.fillRect(cx + 1, h - 18, cw, 16);
-      g.fillStyle = '#d7fffb'; g.fillText(ctxt, cx + 5, h - 10);
+      g.fillStyle = '#1d5f59'; g.fillRect(cx + 1, mh - 18, cw, 16);
+      g.fillStyle = '#d7fffb'; g.fillText(ctxt, cx + 5, mh - 10);
     }
     g.setLineDash([]);
 
