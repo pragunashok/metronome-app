@@ -320,10 +320,10 @@
   function loadTrackFile(file) {
     var slot = trackSlot; trackSlot = -1;
     var adding = slot < 0;
-    if (adding && S.project.tracks.length >= TL.MAX_TRACKS) { setMsg('A project can have up to ' + TL.MAX_TRACKS + ' backing tracks.', 'err'); return; }
+    if (adding && S.project.tracks.length >= TL.MAX_TRACKS) { setMsg('A project can have up to ' + TL.MAX_TRACKS + ' backing tracks.', 'err'); return Promise.resolve(false); }
     A.pause();
     setMsg('Decoding ' + file.name + '…', 'ok');
-    A.makeTrack(file).then(function (t) {
+    return A.makeTrack(file).then(function (t) {
       if (adding) {
         A.tracks.push(t);
         S.project.tracks.push(TL.normalizeTrack({ name: file.name }));
@@ -334,7 +334,7 @@
       }
       renderTracks(); A.applyVolumes(); saveLocal();
       setMsg('Loaded ' + file.name + ' (' + fmtTime(t.duration) + ').', 'ok');
-      return requestSpeed(S.project.speed || 1);
+      return requestSpeed(S.project.speed || 1).then(function () { return true; });
     }).catch(function (e) { setMsg('Could not read that audio file: ' + (e && e.message ? e.message : 'unsupported format'), 'err'); });
   }
   function removeTrack(i) {
@@ -652,6 +652,48 @@
           $('exportRow').hidden = true;
         });
       }, 30);
+    });
+
+
+    // ---------- drag and drop: the song goes on the waveform, backing tracks on the Backing tracks panel ----------
+    function isAudioFile(f) { return /^audio\//.test(f.type) || /\.(mp3|wav|flac|ogg|oga|m4a|aac|opus|wma|aif|aiff)$/i.test(f.name); }
+    function hasFiles(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0; }
+    function zoneOf(e) { return e.target && e.target.closest ? e.target.closest('.dropzone') : null; }
+    var dragDepth = 0, dragZone = null;
+    function setZone(z) {
+      if (dragZone === z) return;
+      if (dragZone) dragZone.classList.remove('dropping');
+      dragZone = z;
+      if (z) z.classList.add('dropping');
+    }
+    root.addEventListener('dragenter', function (e) { if (hasFiles(e)) { e.preventDefault(); dragDepth++; } });
+    root.addEventListener('dragover', function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault();                                   // also stops the browser from opening a file dropped elsewhere
+      var z = zoneOf(e);
+      e.dataTransfer.dropEffect = z ? 'copy' : 'none';
+      setZone(z);
+    });
+    root.addEventListener('dragleave', function (e) { if (hasFiles(e)) { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) setZone(null); } });
+    root.addEventListener('drop', function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      var z = zoneOf(e); dragDepth = 0; setZone(null);
+      var files = Array.prototype.slice.call(e.dataTransfer.files || []);
+      if (!z) { setMsg('Drop the song on the waveform, or backing tracks on the Backing tracks panel.', 'err'); return; }
+      var audio = files.filter(isAudioFile);
+      if (!audio.length) { setMsg('That is not an audio file (mp3, wav, flac, ogg, m4a…).', 'err'); return; }
+      if (z.id === 'wfPanel') {
+        onSongFile(audio[0]);
+        if (audio.length > 1) setTimeout(function () { setMsg('Loaded ' + audio[0].name + ' as the song. Only one song can be loaded, so the other ' + (audio.length - 1) + ' file(s) were ignored.', 'ok'); }, 0);
+      } else {
+        var room = TL.MAX_TRACKS - S.project.tracks.length, take = audio.slice(0, Math.max(0, room)), chain = Promise.resolve();
+        take.forEach(function (f) { chain = chain.then(function () { trackSlot = -1; return loadTrackFile(f); }); });
+        chain.then(function () {
+          if (audio.length > take.length) setMsg('Added ' + take.length + ' track(s). A project can have up to ' + TL.MAX_TRACKS + ' backing tracks, so ' + (audio.length - take.length) + ' file(s) were skipped.', 'err');
+          else if (!take.length) setMsg('A project can have up to ' + TL.MAX_TRACKS + ' backing tracks.', 'err');
+        });
+      }
     });
 
     // backing tracks

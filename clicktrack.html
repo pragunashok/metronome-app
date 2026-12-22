@@ -14,7 +14,7 @@
     <a href="index.html" class="navlink">&larr; Back to metronome</a>
     <div class="toolbar">
       <button id="btnNewProj" title="Start from scratch: empty project, no song">New project</button>
-      <button id="btnLoadSong">Load song…</button>
+      <span class="btnstack"><button id="btnLoadSong">Load song…</button><span class="dndhint">or drag and drop a file onto the waveform</span></span>
       <button id="btnOpenProj">Open project…</button>
       <button id="btnSaveProj">Save project (.json)</button>
       <label class="inline" title="Stores the song and the backing tracks inside the project file so it opens ready to use (file gets larger)"><input type="checkbox" id="embedSong" checked> include song and tracks</label>
@@ -33,7 +33,7 @@
   <div class="msg" id="msg" hidden></div>
 
   <!-- Transport + waveform -->
-  <section class="panel">
+  <section class="panel dropzone" id="wfPanel" data-drop="Drop the song here">
     <div class="row">
       <button id="btnStop" title="Stop and go to the start">⏹ Stop</button>
       <button id="btnPlay" class="primary">▶ Play</button>
@@ -100,7 +100,7 @@
   </section>
 
   <!-- Backing tracks -->
-  <section class="panel" id="trkPanel">
+  <section class="panel dropzone" id="trkPanel" data-drop="Drop backing tracks here">
     <div class="row between">
       <div class="row tight">
         <button id="trkToggle" class="iconbtn" aria-expanded="true" title="Collapse the Backing tracks panel">&#9662;</button>
@@ -108,7 +108,7 @@
         <span class="hint" id="trkCount" style="margin:0"></span>
       </div>
       <div class="row tight ctools">
-        <button id="trkAdd">+ Add track…</button>
+        <span class="btnstack"><button id="trkAdd">+ Add track…</button><span class="dndhint">or drag and drop files onto this panel</span></span>
         <input type="file" id="trkFile" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a" hidden>
       </div>
     </div>
