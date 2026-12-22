@@ -19,7 +19,8 @@
     tracks: [],            // backing tracks (audio side), index-aligned with project.tracks; null = audio not loaded
     speed: 1,
     pitch: 0,              // applied pitch shift of the song in semitones (the click is not shifted)              // applied speed multiplier (song buffer already stretched to match)
-    onFrame: null, onState: null
+    onFrame: null, onState: null,
+    onEnd: null            // called when playback reaches the end of the song by itself
   };
 
   var clickGain, songGain, clickBus, songBus, voiceBus, voiceGain;
@@ -33,7 +34,7 @@
   var loopRange = null;           // { start, end } while looping
   var passBase = 0, passStartSong = 0, idx = 0;
   var timer = null, raf = null;
-  var LOOKAHEAD_MS = 25, AHEAD = 0.15;
+  var LOOKAHEAD_MS = 25, AHEAD = 0.25;      // clicks are handed to the audio clock this far ahead, so a brief stall of the page does not drop one
 
   // A pan bus: stereo in -> stereo out. pan -1..1. At 0 the stereo image is untouched; towards a side the
   // two channels are folded (averaged) onto that side, so +/-1 puts the mono sum of the source on one channel.
@@ -87,24 +88,30 @@
 
   // ---------- backing tracks ----------
   // Decodes a file into a track object. Add it to A.tracks yourself (and its settings to project.tracks).
-  A.makeTrack = function (file) {
+  // background = true: the heavy steps are done in small slices (used while another song is playing).
+  A.makeTrack = function (file, background) {
     A.ensure();
     return file.arrayBuffer().then(function (ab) {
       return CT.io.hashBuffer(ab).then(function (hash) {
         return decode(ab.slice(0)).then(function (buf) {
-          var t = { name: file.name, size: file.size, hash: hash, bytes: ab, type: file.type || '', buffer: buf,
-                    duration: buf.duration, peaks: CT.wave.computePeaks(buf), cache: {}, order: [], applied: 0 };
-          t.gain = A.ctx.createGain();
-          t.bus = makeBus();
-          t.gain.connect(t.bus.input);
-          return t;
+          return peaksOf(buf, background).then(function (peaks) {
+            var t = { name: file.name, size: file.size, hash: hash, bytes: ab, type: file.type || '', buffer: buf,
+                      duration: buf.duration, peaks: peaks, cache: {}, order: [], applied: 0 };
+            t.gain = A.ctx.createGain();
+            t.bus = makeBus();
+            t.gain.connect(t.bus.input);
+            return t;
+          });
         });
       });
     });
   };
-  A.disposeTrack = function (t) {
+  function peaksOf(buf, background) {
+    return background ? CT.wave.computePeaksAsync(buf) : Promise.resolve(CT.wave.computePeaks(buf));
+  }
+  A.disposeTrack = function (t, quiet) {
     if (!t) return;
-    stopTrackSrcs();
+    if (!quiet) stopTrackSrcs();            // quiet: the track was never playing (e.g. a preloaded one), leave the running sources alone
     try { t.gain.disconnect(); } catch (e) {}
     t.bus.dispose();
   };
@@ -170,20 +177,61 @@
     return new Promise(function (res, rej) { A.ctx.decodeAudioData(ab, res, rej); });
   }
 
-  A.loadSong = function (file) {
+  // Decodes a song file into a song object without making it the current song.
+  A.decodeSong = function (file, background) {
     A.ensure();
     return file.arrayBuffer().then(function (ab) {
       return CT.io.hashBuffer(ab).then(function (hash) {
         return decode(ab.slice(0)).then(function (buf) {
-          stretchCache = {}; A.speed = 1; A.pitch = 0; A.tracks.forEach(function (t) { if (t) { t.cache = {}; t.order = []; t.applied = 0; } });
-          A.song = {
-            name: file.name, size: file.size, hash: hash, bytes: ab, type: file.type || '',
-            buffer: buf, duration: buf.duration, peaks: CT.wave.computePeaks(buf)
-          };
-          return A.song;
+          return peaksOf(buf, background).then(function (peaks) {
+            return {
+              name: file.name, size: file.size, hash: hash, bytes: ab, type: file.type || '',
+              buffer: buf, duration: buf.duration, peaks: peaks, pre: {}
+            };
+          });
         });
       });
     });
+  };
+
+  // Makes a decoded song (or null) the current one. Speed and pitch go back to 1 / 0 unless the song brings
+  // pre-stretched buffers in song.pre (see A.prestretch).
+  A.useSong = function (song) {
+    stretchCache = (song && song.pre) || {};
+    A.speed = 1; A.pitch = 0;
+    A.tracks.forEach(function (t) { if (t) { t.cache = {}; t.order = []; t.applied = 0; } });
+    A.song = song || null;
+  };
+
+  A.loadSong = function (file) {
+    return A.decodeSong(file).then(function (song) { A.useSong(song); return song; });
+  };
+
+  // Computes, ahead of time, the stretched / pitch-shifted buffers a song and its tracks will need at the given
+  // speed and pitches, without touching what is playing. The results are kept on the song (song.pre) and on
+  // each track (t.cache), so adopting them later is instant.
+  A.prestretch = function (song, tracks, trackPitches, v, p, onProgress) {
+    A.ensure();
+    var jobs = [];
+    if (song && (v !== 1 || p)) {
+      song.pre = song.pre || {};
+      if (!song.pre[skey(v, p)]) jobs.push({ buf: song.buffer, p: p, done: function (nb) { song.pre[skey(v, p)] = nb; } });
+    }
+    tracks.forEach(function (t, i) {
+      var tp = Math.min(12, Math.max(-12, trackPitches[i] || 0));
+      if (t && (v !== 1 || tp) && !t.cache[skey(v, tp)]) jobs.push({ buf: t.buffer, p: tp, done: function (nb) {
+        var k = skey(v, tp); t.cache[k] = nb; t.order.push(k);
+      } });
+    });
+    var n = 0;
+    function next() {
+      if (n >= jobs.length) return Promise.resolve();
+      var j = jobs[n], base = n / jobs.length;
+      return CT.stretch.shift(A.ctx, j.buf, v, j.p, function (q) { if (onProgress) onProgress(base + q / jobs.length); }, 100).then(function (nb) {
+        j.done(nb); n++; return next();
+      });
+    }
+    return next();
   };
 
   A.endTime = function () {
@@ -390,6 +438,7 @@
     A.playhead = -CT.state.tl.lead;
     if (A.onFrame) A.onFrame(A.playhead);
     if (A.onState) A.onState();
+    if (A.onEnd) { try { A.onEnd(); } catch (e) { if (root.console) root.console.error(e); } }
   }
 
   A.start = function () {

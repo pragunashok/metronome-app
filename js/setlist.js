@@ -1,0 +1,470 @@
+/* Setlist: a queue of songs (each a full click-track project with its audio) for live use.
+ * - The list is reordered by dragging. Clicking a song loads it.
+ * - "When a song ends": do nothing / switch to the next song and wait / switch and play it.
+ * - The next song is decoded (and stretched, if it uses speed or pitch) in the background while the current one plays,
+ *   so the switch is nearly instant. Only the current and the next song are decoded at any time.
+ * - Performance mode hides everything except the setlist, the waveform with its track lanes and the transport.
+ * The whole setlist is saved to, and opened from, one .setlist.zip file (manifest + per song a settings file and the original audio files).
+ * It is not stored in the browser between visits: save the zip.
+ */
+(function (root) {
+  'use strict';
+  var CT = root.CT, A = CT.audio, S = CT.state, IO = CT.io, APP = CT.app;
+  var $ = function (id) { return document.getElementById(id); };
+  var MODE_KEY = 'clicktrack-setlist-mode';
+  var WIDE = '(min-width: 1700px)';
+
+  var SL = CT.setlist = { allowUnload: false };
+  var items = [];          // { id, title, project, songRef, songFile, trackFiles }
+  var cur = -1;            // index of the entry that is on screen (-1: what is on screen is not from the setlist)
+  var dirty = false;       // the on-screen entry was edited since it was loaded
+  var quiet = false;       // true while a song is being put on screen, so that does not count as an edit
+  var mode = 'none';       // none | next | play
+  var preps = {};          // entry id -> { ready, promise } : the next song, decoded in advance
+  var loadToken = 0, loadingId = null, nextId = 1, preloadTimer = null;
+  var perf = false;
+  var modified = false;    // the setlist changed since it was last saved to / opened from a zip
+  var busy = false;        // saving or opening a zip
+  var SETLIST_ID = 'metronome-click-track-setlist';
+
+  try { var m = root.localStorage.getItem(MODE_KEY); if (m === 'none' || m === 'next' || m === 'play') mode = m; } catch (e) { /* ignore */ }
+
+  // ---------- helpers ----------
+  function titleOf(ref, fallback) {
+    var n = ref && ref.name ? ref.name : fallback;
+    return String(n || 'Click track').replace(/\.clicktrack\.json$/i, '').replace(/\.json$/i, '').replace(/\.(mp3|wav|flac|ogg|oga|m4a|aac|opus|wma|aif|aiff)$/i, '');
+  }
+  function round2(x) { return Math.round(x * 100) / 100; }
+  function status(text, kind) {
+    var el = $('slStatus');
+    el.textContent = text || '';
+    el.className = 'hint' + (kind ? ' ' + kind : '');
+  }
+  function indexOfId(id) { for (var i = 0; i < items.length; i++) if (items[i].id === id) return i; return -1; }
+
+  // ---------- keeping edits ----------
+  // Edits made to the song on screen are stored back into its entry when you leave it.
+  function keep() {
+    if (cur < 0 || cur >= items.length || !dirty) return;
+    var snap = APP.snapshot(), it = items[cur];
+    it.project = snap.project; it.songRef = snap.songRef; it.songFile = snap.songFile; it.trackFiles = snap.trackFiles;
+    it.title = titleOf(snap.songRef, it.title);
+    dirty = false; modified = true;
+  }
+  // Called before the on-screen project is replaced by something that is not from the setlist (Open project).
+  SL.leave = function () {
+    keep(); cur = -1; dirty = false; render(); schedulePreload();
+  };
+  APP.onChange(function () {
+    if (quiet || cur < 0 || dirty) return;
+    dirty = true; modified = true; render();
+  });
+
+  // ---------- preparing songs ----------
+  function prepare(it) {
+    A.ensure();
+    var P = it.project;
+    return Promise.all([
+      it.songFile ? A.decodeSong(it.songFile, true) : Promise.resolve(null),
+      Promise.all(it.trackFiles.map(function (f) { return f ? A.makeTrack(f, true).catch(function () { return null; }) : Promise.resolve(null); }))
+    ]).then(function (r) {
+      var song = r[0], tracks = r[1];
+      return A.prestretch(song, tracks, P.tracks.map(function (t) { return t.pitch || 0; }), P.speed || 1, P.pitch || 0).then(function () {
+        return { entryId: it.id, project: P, songRef: it.songRef, song: song, tracks: tracks };
+      });
+    });
+  }
+  function discardPrep(p) { if (p && p.tracks) p.tracks.forEach(function (t) { A.disposeTrack(t, true); }); }
+  function dropPrep(id) {
+    var r = preps[id]; delete preps[id];
+    if (r) r.promise.then(discardPrep, function () { /* failed anyway */ });
+  }
+  function schedulePreload(delay) {
+    clearTimeout(preloadTimer);
+    preloadTimer = setTimeout(doPreload, delay == null ? 1500 : delay);
+  }
+  function doPreload() {
+    var nx = items[cur + 1];
+    Object.keys(preps).forEach(function (id) { if (!nx || id !== nx.id) dropPrep(id); });
+    if (!nx || preps[nx.id] || loadingId) { render(); return; }
+    var rec = { ready: false, promise: null };
+    rec.promise = prepare(nx).then(function (p) { rec.ready = true; render(); return p; });
+    rec.promise.catch(function () { if (preps[nx.id] === rec) delete preps[nx.id]; render(); });
+    preps[nx.id] = rec;
+    render();
+  }
+  function takePrep(it) {
+    var r = preps[it.id];
+    if (r) { delete preps[it.id]; return r.promise.catch(function () { return prepare(it); }); }
+    return prepare(it);
+  }
+
+  // ---------- switching songs ----------
+  function load(i, opts) {
+    opts = opts || {};
+    if (i < 0 || i >= items.length) return Promise.resolve(false);
+    var it = items[i];
+    if (cur < 0 && !opts.auto && APP.hasLoadedSong() &&
+        !root.confirm('The song on screen is not in the setlist. Loading "' + it.title + '" replaces it. Continue?')) return Promise.resolve(false);
+    var token = ++loadToken;
+    A.pause();
+    keep();
+    loadingId = it.id; render();
+    status('Loading ' + it.title + '…');
+    return takePrep(it).then(function (prep) {
+      if (token !== loadToken) { discardPrep(prep); return false; }
+      quiet = true;
+      var ready;
+      try { ready = APP.adopt(prep); } finally { quiet = false; }
+      cur = i; loadingId = null; dirty = false;
+      render();
+      status(it.songFile ? '' : 'This entry has no audio: it plays the click only.', it.songFile ? '' : 'warn');
+      schedulePreload();
+      if (perf) fitPerf();
+      if (root.matchMedia && !root.matchMedia(WIDE).matches) $('slPanel').classList.remove('open');
+      return ready.then(function () {
+        if (token !== loadToken) return true;
+        if (opts.play) A.start();
+        return true;
+      });
+    }).catch(function (e) {
+      if (token === loadToken) { loadingId = null; render(); }
+      status('Could not load "' + it.title + '": ' + (e && e.message ? e.message : e), 'warn');
+      APP.setMsg('Could not load "' + it.title + '": ' + (e && e.message ? e.message : 'unsupported audio'), 'err');
+      return false;
+    });
+  }
+  SL.load = load;
+  SL.next = function () { return load(cur + 1); };
+  SL.prev = function () { return load(cur - 1); };
+
+  // The song reached its end by itself.
+  A.onEnd = function () {
+    if (cur < 0 || mode === 'none') return;
+    if (cur + 1 >= items.length) { status('End of the setlist.'); return; }
+    load(cur + 1, { play: mode === 'play', auto: true });
+  };
+
+  // ---------- adding, removing, reordering ----------
+  function entryFrom(parts, fallbackTitle) {
+    return { id: 's' + (nextId++), title: titleOf(parts.songRef, fallbackTitle), project: parts.project, songRef: parts.songRef, songFile: parts.songFile, trackFiles: parts.trackFiles };
+  }
+  function addCurrent() {
+    var snap = APP.snapshot();
+    if (!snap.songFile && !snap.trackFiles.some(Boolean) &&
+        !root.confirm('No song is loaded, so this entry would play the click only. Add it anyway?')) return;
+    var it = entryFrom(snap, 'Click track');
+    items.push(it); modified = true;
+    if (cur < 0) { cur = items.length - 1; dirty = false; }
+    render(); schedulePreload(300);
+    APP.setMsg('Added "' + it.title + '" to the setlist.', 'ok');
+  }
+  SL.addFiles = function (files) {
+    files = Array.prototype.slice.call(files || []);
+    var zips = files.filter(function (f) { return /\.zip$/i.test(f.name); });
+    var jsons = files.filter(function (f) { return /\.json$/i.test(f.name); });
+    if (!zips.length && !jsons.length) { APP.setMsg('Add saved project files (.clicktrack.json), or open a .setlist.zip.', 'err'); return Promise.resolve(0); }
+    var first = zips.length ? SL.importZip(zips[0]) : Promise.resolve(0);
+    return first.then(function (n) { return jsons.length ? addJsons(jsons).then(function (m) { return n + m; }) : n; });
+  };
+  function addJsons(files) {
+    var added = 0, bad = [], chain = Promise.resolve();
+    files.forEach(function (f) {
+      chain = chain.then(function () { return f.text(); }).then(function (txt) {
+        var r = IO.parseProject(txt);
+        items.push(entryFrom(r, f.name));
+        added++;
+      }).catch(function (e) { bad.push(f.name + ' (' + (e && e.message ? e.message : 'unreadable') + ')'); });
+    });
+    return chain.then(function () {
+      if (added) modified = true;
+      render(); schedulePreload(300);
+      if (bad.length) APP.setMsg('Could not add: ' + bad.join('; '), 'err');
+      else APP.setMsg('Added ' + added + ' song' + (added === 1 ? '' : 's') + ' to the setlist.', 'ok');
+      return added;
+    });
+  }
+
+  // ---------- saving and opening the whole setlist (.setlist.zip) ----------
+  function cleanFileName(n) { return String(n || 'file').replace(/[\\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 100) || 'file'; }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function baseOf(path) { return String(path).split('/').pop(); }
+  function mimeOf(name) {
+    var e = (/\.([A-Za-z0-9]+)$/.exec(name || '') || [])[1];
+    return ({ mp3: 'audio/mpeg', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', oga: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac', opus: 'audio/ogg', aif: 'audio/aiff', aiff: 'audio/aiff' })[(e || '').toLowerCase()] || '';
+  }
+  function setBusy(on) {
+    busy = on;
+    ['slSave', 'slOpen', 'slAddCur', 'slAddFiles'].forEach(function (id) { $(id).disabled = on; });
+  }
+
+  SL.exportZip = function () {
+    if (busy) return Promise.resolve();
+    if (!items.length) { APP.setMsg('The setlist is empty. Add some songs first.', 'err'); return Promise.resolve(); }
+    keep();
+    var name = $('slName').value.trim();
+    var man = { app: SETLIST_ID, version: 1, name: name, mode: mode, items: [] }, files = [], total = 0;
+    items.forEach(function (it, i) {
+      var dir = pad(i + 1) + ' - ' + cleanFileName(it.title), m = { title: it.title, dir: dir };
+      files.push({ name: dir + '/project.json', data: JSON.stringify(IO.projectData(it.project, it.songRef), null, 1) });
+      if (it.songFile) { m.song = dir + '/' + cleanFileName(it.songFile.name); files.push({ name: m.song, data: it.songFile }); total += it.songFile.size; }
+      m.tracks = it.trackFiles.map(function (f, j) {
+        if (!f) return null;
+        var n = dir + '/track' + (j + 1) + ' - ' + cleanFileName(f.name);
+        files.push({ name: n, data: f }); total += f.size;
+        return n;
+      });
+      man.items.push(m);
+    });
+    files.unshift({ name: 'setlist.json', data: JSON.stringify(man, null, 1) });
+    setBusy(true); status('Saving the setlist…');
+    return CT.zip.write(files, function (done) { status('Saving the setlist… ' + Math.round(100 * done / Math.max(1, total)) + '%'); }).then(function (blob) {
+      var fname = (cleanFileName(name || 'Setlist')) + '.setlist.zip';
+      IO.download(blob, fname);
+      modified = false; render();
+      status('Saved ' + items.length + ' song' + (items.length === 1 ? '' : 's') + ' to ' + fname + ' (' + (blob.size / 1048576).toFixed(0) + ' MB). Check your Downloads folder.', 'good');
+    }).catch(function (e) {
+      status('Could not save the setlist: ' + (e && e.message ? e.message : e), 'warn');
+      APP.setMsg('Could not save the setlist: ' + (e && e.message ? e.message : e), 'err');
+    }).then(function () { setBusy(false); });
+  };
+
+  // Replaces the setlist with the one in a .setlist.zip. The audio is copied out of the zip, so the zip can be changed or replaced afterwards.
+  SL.importZip = function (file) {
+    if (busy) return Promise.resolve(0);
+    setBusy(true); status('Opening ' + file.name + '…');
+    var man, by = {}, out = [];
+    function fileFrom(entry, name) {
+      return entry.blob().then(function (b) { return b.arrayBuffer(); }).then(function (ab) { return new root.File([ab], name, { type: mimeOf(name) }); });
+    }
+    return CT.zip.read(file).then(function (list) {
+      list.forEach(function (e) { by[e.name] = e; });
+      if (!by['setlist.json']) throw new Error('This zip is not a setlist from this app (setlist.json is missing).');
+      return by['setlist.json'].blob().then(function (b) { return b.text(); });
+    }).then(function (txt) {
+      man = JSON.parse(txt);
+      if (!man || man.app !== SETLIST_ID || !Array.isArray(man.items)) throw new Error('This zip is not a setlist from this app.');
+      // only now that the file is known to be a setlist, ask before replacing the current one
+      if (items.length && !root.confirm('Replace the current setlist (' + items.length + ' song' + (items.length === 1 ? '' : 's') +
+          (modified ? ', with changes you have not saved' : '') + ') with "' + file.name + '" (' + man.items.length + ' song' + (man.items.length === 1 ? '' : 's') + ')?')) {
+        var cancel = new Error('cancelled'); cancel.cancelled = true; throw cancel;
+      }
+      var chain = Promise.resolve();
+      man.items.forEach(function (m, idx) {
+        chain = chain.then(function () {
+          status('Opening ' + file.name + '… song ' + (idx + 1) + ' of ' + man.items.length);
+          var pe = by[m.dir + '/project.json'];
+          if (!pe) throw new Error('"' + m.dir + '/project.json" is missing from the zip.');
+          return pe.blob().then(function (b) { return b.text(); }).then(function (t) {
+            var r = IO.parseProject(t), jobs = [];
+            if (m.song && by[m.song]) jobs.push(fileFrom(by[m.song], (r.songRef && r.songRef.name) || baseOf(m.song)).then(function (f) { r.songFile = f; }));
+            (m.tracks || []).forEach(function (tp, j) {
+              if (tp && by[tp] && j < r.project.tracks.length) jobs.push(fileFrom(by[tp], r.project.tracks[j].name || baseOf(tp)).then(function (f) { r.trackFiles[j] = f; }));
+            });
+            return Promise.all(jobs).then(function () {
+              var it = entryFrom(r, m.title);
+              if (m.title) it.title = String(m.title);
+              out.push(it);
+            });
+          });
+        });
+      });
+      return chain;
+    }).then(function () {
+      loadToken++; loadingId = null;                                   // cancels a song that was still loading
+      Object.keys(preps).forEach(dropPrep);
+      items = out; cur = -1; dirty = false; modified = false;
+      if (man.mode === 'none' || man.mode === 'next' || man.mode === 'play') {
+        mode = man.mode;
+        try { root.localStorage.setItem(MODE_KEY, mode); } catch (e) { /* ignore */ }
+        Array.prototype.forEach.call(document.querySelectorAll('input[name=slMode]'), function (r) { r.checked = r.value === mode; });
+      }
+      $('slName').value = man.name || file.name.replace(/\.setlist\.zip$/i, '').replace(/\.zip$/i, '');
+      render(); schedulePreload(300);
+      status('Opened "' + file.name + '": ' + items.length + ' song' + (items.length === 1 ? '' : 's') + '.', 'good');
+      APP.setMsg('Opened the setlist "' + file.name + '" (' + items.length + ' songs).', 'ok');
+      return items.length;
+    }).catch(function (e) {
+      if (e && e.cancelled) { status(''); return 0; }
+      status('Could not open the setlist: ' + (e && e.message ? e.message : e), 'warn');
+      APP.setMsg('Could not open the setlist: ' + (e && e.message ? e.message : e), 'err');
+      return 0;
+    }).then(function (n) { setBusy(false); return n; });
+  };
+
+  function removeAt(i) {
+    var it = items[i];
+    if (!root.confirm('Remove "' + it.title + '" from the setlist?')) return;
+    dropPrep(it.id); modified = true;
+    items.splice(i, 1);
+    if (i === cur) { cur = -1; dirty = false; } else if (i < cur) cur--;
+    render(); schedulePreload(300);
+  }
+  // Moves the entry `id` to just before / after the entry `targetId` (null target = the end).
+  function moveTo(id, targetId, after) {
+    var from = indexOfId(id); if (from < 0) return;
+    var curId = cur >= 0 ? items[cur].id : null;
+    var it = items.splice(from, 1)[0]; modified = true;
+    var to = targetId ? indexOfId(targetId) : items.length - 1;
+    if (to < 0) to = items.length - 1;
+    items.splice(targetId ? (after ? to + 1 : to) : items.length, 0, it);
+    cur = curId ? indexOfId(curId) : -1;
+    render(); schedulePreload(300);
+  }
+
+  // ---------- list ----------
+  function render() {
+    var ol = $('slList');
+    ol.innerHTML = '';
+    $('slCount').textContent = items.length ? '(' + items.length + ')' : '';
+    $('slEmpty').hidden = items.length > 0;
+    items.forEach(function (it, i) {
+      var li = document.createElement('li');
+      li.className = 'slitem' + (i === cur ? ' cur' : '') + (it.id === loadingId ? ' loading' : '');
+      li.dataset.id = it.id;
+      li.draggable = true;
+      var sub = [];
+      var dur = it.songRef && it.songRef.duration;
+      if (dur) sub.push(APP.fmtTime(dur).replace(/\.\d+$/, ''));
+      var secs = it.project.sections;
+      sub.push(round2(secs[0].bpm) + ' BPM' + (secs.length > 1 ? ' +' + (secs.length - 1) : ''));
+      if (!it.songFile) sub.push('no audio');
+      else if (it.project.tracks.some(function (t, j) { return !it.trackFiles[j]; })) sub.push('track audio missing');
+      if (it.project.tracks.length) sub.push(it.project.tracks.length + ' track' + (it.project.tracks.length > 1 ? 's' : ''));
+      if (i === cur && dirty) sub.push('edited');
+      var tag = '';
+      if (it.id === loadingId) tag = '<span class="sltag">loading…</span>';
+      else if (i === cur + 1 && preps[it.id]) tag = '<span class="sltag' + (preps[it.id].ready ? ' ok' : '') + '">' + (preps[it.id].ready ? 'ready' : 'preparing…') + '</span>';
+      else if (i === cur + 1) tag = '<span class="sltag">next</span>';
+      li.innerHTML = '<span class="slgrip" title="Drag to reorder">&#8942;&#8942;</span><span class="slnum">' + (i + 1) + '</span>' +
+        '<span class="slbody"><span class="sltitle"></span><span class="slsub"></span></span>' + tag +
+        '<button class="slrm noperf" title="Remove from the setlist">&#10005;</button>';
+      li.querySelector('.sltitle').textContent = it.title;
+      li.querySelector('.slsub').textContent = sub.join(' · ');
+      li.addEventListener('click', function (e) {
+        if (e.target.closest('.slrm')) { removeAt(indexOfId(it.id)); return; }
+        if (i !== cur) load(indexOfId(it.id));
+      });
+      ol.appendChild(li);
+    });
+    $('slUnsaved').textContent = items.length && modified ? '● Not saved yet. Use Save setlist to keep it.' : '';
+    $('slPrev').disabled = cur <= 0;
+    $('slNext').disabled = cur + 1 >= items.length;
+    updatePerfBar();
+  }
+
+  // drag to reorder
+  var dragId = null;
+  function clearMarks() { Array.prototype.forEach.call($('slList').querySelectorAll('.dropbefore,.dropafter,.dragging'), function (e) { e.classList.remove('dropbefore', 'dropafter', 'dragging'); }); }
+  function endDrag() { dragId = null; clearMarks(); }
+  function initDrag() {
+    var ol = $('slList');
+    ol.addEventListener('dragstart', function (e) {
+      var li = e.target.closest ? e.target.closest('.slitem') : null;
+      if (!li) return;
+      dragId = li.dataset.id;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', dragId);
+      li.classList.add('dragging');
+    });
+    ol.addEventListener('dragover', function (e) {
+      if (!dragId) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+      var li = e.target.closest('.slitem');
+      Array.prototype.forEach.call(ol.querySelectorAll('.dropbefore,.dropafter'), function (x) { x.classList.remove('dropbefore', 'dropafter'); });
+      if (li && li.dataset.id !== dragId) {
+        var r = li.getBoundingClientRect();
+        li.classList.add(e.clientY < r.top + r.height / 2 ? 'dropbefore' : 'dropafter');
+      }
+    });
+    ol.addEventListener('drop', function (e) {
+      if (!dragId) return;
+      e.preventDefault();
+      var li = e.target.closest('.slitem'), id = dragId;
+      if (li && li.dataset.id !== id) {
+        var r = li.getBoundingClientRect();
+        moveTo(id, li.dataset.id, e.clientY >= r.top + r.height / 2);
+      } else if (!li) moveTo(id, null, true);
+      endDrag();
+    });
+    ol.addEventListener('dragend', endDrag);
+  }
+
+  // ---------- performance mode ----------
+  function fitPerf() {
+    if (perf) {
+      var n = S.project.tracks.length;
+      // use all the height that is left below the transport row
+      var top = $('wfScroll').getBoundingClientRect().top + (root.pageYOffset || 0);
+      var avail = root.innerHeight - top - 56;                 // panel padding and margin, page padding, a little air
+      W().mainH = Math.max(170, Math.min(900, Math.floor(avail / (1 + n / 3))));
+    } else W().mainH = 0;
+    W().refresh();
+  }
+  function W() { return CT.wave; }
+  function updatePerfBar() {
+    var it = cur >= 0 ? items[cur] : null, nx = items[cur + 1];
+    $('perfTitle').textContent = it ? it.title : (S.songRef && S.songRef.name ? titleOf(S.songRef) : 'No song loaded');
+    var sub = it ? (cur + 1) + ' of ' + items.length : '';
+    if (items.length && it) sub += nx ? '  ·  next: ' + nx.title : '  ·  last song';
+    $('perfSub').textContent = sub;
+  }
+  SL.setPerf = function (on) {
+    perf = !!on;
+    document.body.classList.toggle('perf', perf);
+    $('slPanel').classList.remove('open');
+    if (!perf && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen();
+    root.requestAnimationFrame(function () { fitPerf(); W().fit(); });
+  };
+
+  // ---------- wiring ----------
+  function wire() {
+    initDrag();
+    $('slAddCur').addEventListener('click', addCurrent);
+    $('slAddFiles').addEventListener('click', function () { $('slFile').click(); });
+    $('slFile').addEventListener('change', function () { SL.addFiles(this.files); this.value = ''; });
+    $('slSave').addEventListener('click', function () { SL.exportZip(); });
+    $('slOpen').addEventListener('click', function () { $('slZip').click(); });
+    $('slZip').addEventListener('change', function () { if (this.files[0]) SL.importZip(this.files[0]); this.value = ''; });
+    $('slPrev').addEventListener('click', function () { SL.prev(); });
+    $('slNext').addEventListener('click', function () { SL.next(); });
+    $('slToggle').addEventListener('click', function () { $('slPanel').classList.toggle('open'); });
+    $('slClose').addEventListener('click', function () { $('slPanel').classList.remove('open'); });
+    Array.prototype.forEach.call(document.querySelectorAll('input[name=slMode]'), function (r) {
+      r.checked = r.value === mode;
+      r.addEventListener('change', function () {
+        if (!this.checked) return;
+        mode = this.value;
+        try { root.localStorage.setItem(MODE_KEY, mode); } catch (e) { /* ignore */ }
+      });
+    });
+    $('slPerf').addEventListener('click', function () { SL.setPerf(true); });
+    $('perfExit').addEventListener('click', function () { SL.setPerf(false); });
+    $('perfPrev').addEventListener('click', function () { SL.prev(); });
+    $('perfNext').addEventListener('click', function () { SL.next(); });
+    $('perfFull').addEventListener('click', function () {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function () { /* refused */ });
+    });
+    root.addEventListener('resize', function () { if (perf) fitPerf(); });
+    // keys in performance mode: PageDown / N = next song, PageUp / P = previous song (page-turner pedals send PageUp/PageDown), Esc = leave
+    document.addEventListener('keydown', function (e) {
+      if (!perf) return;
+      var tag = document.activeElement && document.activeElement.tagName;
+      if (/INPUT|SELECT|TEXTAREA/.test(tag) || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.code === 'PageDown' || e.code === 'KeyN') { e.preventDefault(); SL.next(); }
+      else if (e.code === 'PageUp' || e.code === 'KeyP') { e.preventDefault(); SL.prev(); }
+      else if (e.code === 'Escape') { e.preventDefault(); SL.setPerf(false); }
+    });
+    // the setlist only lives in this page until it is saved, so protect unsaved changes from a stray reload or closed tab
+    root.addEventListener('beforeunload', function (e) {
+      if (SL.allowUnload || !items.length || !modified) return;
+      e.preventDefault(); e.returnValue = '';
+    });
+  }
+
+  SL.state = function () { return { items: items.map(function (i) { return i.title; }), cur: cur, mode: mode, dirty: dirty, preps: Object.keys(preps).map(function (k) { return preps[k].ready; }), perf: perf, modified: modified, name: $('slName').value }; };
+
+  wire();
+  render();
+})(typeof window !== 'undefined' ? window : globalThis);

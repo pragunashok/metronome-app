@@ -13,21 +13,34 @@
   var CHUNK_FRAMES = 400;
 
   // chans: array of Float32Array (same length). Returns { chans: Float32Array[], length }.
-  function stretchChannels(chans, speed, onProgress) {
+  // chunk (optional): frames per slice of work; smaller slices keep the page smoother while something else is playing.
+  function stretchChannels(chans, speed, onProgress, chunk) {
     return new Promise(function (resolve, reject) {
       try {
         var nch = chans.length, len = chans[0].length;
         var outLen = Math.max(1, Math.round(len / speed));
         var padLen = len + 2 * N + 2 * SEEK;
         var x = [], c, i;
-        for (c = 0; c < nch; c++) { var p = new Float32Array(padLen); p.set(chans[c], 0); x.push(p); }
-
-        // decimated mono signal for the similarity search
+        // The padded copies and the decimated mono signal for the similarity search are made in slices when `chunk`
+        // is given (work in the background), so a song that is playing is not disturbed.
+        var slice = chunk ? function (fn) { setTimeout(fn, 0); } : function (fn) { fn(); };
         var mdLen = Math.floor(padLen / DEC), md = new Float32Array(mdLen);
-        for (i = 0; i < mdLen; i++) {
-          var sum = 0;
-          for (c = 0; c < nch; c++) { var b = i * DEC; sum += x[c][b] + x[c][b + 1] + x[c][b + 2] + x[c][b + 3]; }
-          md[i] = sum / (nch * DEC);
+        function stagePad(ch) {
+          if (ch >= nch) { stageDec(0); return; }
+          var p = new Float32Array(padLen); p.set(chans[ch], 0); x.push(p);
+          slice(function () { stagePad(ch + 1); });
+        }
+        function stageDec(from) {
+          try {
+            var to = chunk ? Math.min(mdLen, from + 60000) : mdLen;
+            for (var i2 = from; i2 < to; i2++) {
+              var sum = 0;
+              for (var c2 = 0; c2 < nch; c2++) { var b2 = i2 * DEC; sum += x[c2][b2] + x[c2][b2 + 1] + x[c2][b2 + 2] + x[c2][b2 + 3]; }
+              md[i2] = sum / (nch * DEC);
+            }
+            if (to < mdLen) { setTimeout(function () { stageDec(to); }, 0); return; }
+            step();
+          } catch (e) { reject(e); }
         }
 
         var win = new Float32Array(N);
@@ -75,7 +88,7 @@
 
         function step() {
           try {
-            var end = Math.min(frames, k + CHUNK_FRAMES);
+            var end = Math.min(frames, k + (chunk || CHUNK_FRAMES));
             for (; k < end; k++) frame(k);
             if (onProgress) onProgress(k / frames);
             if (k < frames) { setTimeout(step, 0); return; }
@@ -84,7 +97,7 @@
             resolve({ chans: res, length: outLen });
           } catch (e) { reject(e); }
         }
-        step();
+        stagePad(0);
       } catch (e) { reject(e); }
     });
   }
@@ -103,30 +116,44 @@
     channels: stretchChannels,
     // Song-only pitch shift (semitones, fractions allowed) combined with a speed change.
     // Stretch by speed / ratio, then resample by `ratio`: the length ends up len / speed and the pitch moves by `semi`.
-    shift: function (ctx, buf, speed, semi, onProgress) {
+    shift: function (ctx, buf, speed, semi, onProgress, chunk) {
       var ratio = Math.pow(2, semi / 12), f = speed / ratio, nch = buf.numberOfChannels, c, chans = [];
       for (c = 0; c < nch; c++) chans.push(buf.getChannelData(c));
       var first = Math.abs(f - 1) < 1e-6
         ? Promise.resolve({ chans: chans, length: chans[0].length })
-        : stretchChannels(chans, f, function (p) { if (onProgress) onProgress(p * 0.95); });
+        : stretchChannels(chans, f, function (p) { if (onProgress) onProgress(p * 0.95); }, chunk);
       return first.then(function (r) {
         var outLen = Math.max(1, Math.round(buf.length / speed));
         var nb = ctx.createBuffer(nch, outLen, buf.sampleRate);
-        for (var ch = 0; ch < nch; ch++) {
-          var src = r.chans[ch], n = r.length, dst = new Float32Array(outLen);
-          if (Math.abs(ratio - 1) < 1e-9) { dst.set(src.subarray(0, Math.min(n, outLen))); }
-          else {
-            for (var i = 0; i < outLen; i++) {                       // cubic (Catmull-Rom) interpolation
-              var pos = i * ratio, i1 = Math.floor(pos), t = pos - i1;
-              if (i1 >= n - 1) break;
-              var y0 = src[i1 > 0 ? i1 - 1 : 0], y1 = src[i1], y2 = src[i1 + 1], y3 = src[i1 + 2 < n ? i1 + 2 : n - 1];
-              dst[i] = y1 + 0.5 * t * (y2 - y0 + t * (2 * y0 - 5 * y1 + 4 * y2 - y3 + t * (3 * (y1 - y2) + y3 - y0)));
-            }
+        // Resamples src[0..n) by `ratio` into dst (cubic, Catmull-Rom) for output samples [from, to). Returns false at the end of the source.
+        function fill(src, n, dst, from, to) {
+          for (var i = from; i < to; i++) {
+            var pos = i * ratio, i1 = Math.floor(pos), t = pos - i1;
+            if (i1 >= n - 1) return false;
+            var y0 = src[i1 > 0 ? i1 - 1 : 0], y1 = src[i1], y2 = src[i1 + 1], y3 = src[i1 + 2 < n ? i1 + 2 : n - 1];
+            dst[i] = y1 + 0.5 * t * (y2 - y0 + t * (2 * y0 - 5 * y1 + 4 * y2 - y3 + t * (3 * (y1 - y2) + y3 - y0)));
           }
-          nb.copyToChannel(dst, ch);
+          return true;
         }
-        if (onProgress) onProgress(1);
-        return nb;
+        var SLICE = 262144;                                       // output samples per slice when working in the background
+        function channel(ch) {
+          var src = r.chans[ch], n = r.length, dst = new Float32Array(outLen);
+          if (Math.abs(ratio - 1) < 1e-9) { dst.set(src.subarray(0, Math.min(n, outLen))); nb.copyToChannel(dst, ch); return Promise.resolve(); }
+          if (!chunk) { fill(src, n, dst, 0, outLen); nb.copyToChannel(dst, ch); return Promise.resolve(); }
+          return new Promise(function (resolve) {
+            var at = 0;
+            (function step() {
+              var to = Math.min(outLen, at + SLICE);
+              var more = fill(src, n, dst, at, to);
+              at = to;
+              if (more && at < outLen) { setTimeout(step, 0); return; }
+              nb.copyToChannel(dst, ch); resolve();
+            })();
+          });
+        }
+        var chain = Promise.resolve();
+        for (var ch = 0; ch < nch; ch++) (function (ch) { chain = chain.then(function () { return channel(ch); }); })(ch);
+        return chain.then(function () { if (onProgress) onProgress(1); return nb; });
       });
     }
   };

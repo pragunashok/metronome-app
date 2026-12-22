@@ -42,6 +42,15 @@
     return u;
   }
 
+  function settingsOf(p) {
+    return { countInBars: p.countInBars, clickVolume: p.clickVolume, songVolume: p.songVolume, voiceVolume: p.voiceVolume, speed: p.speed || 1, pitch: p.pitch || 0, clickPan: p.clickPan, songPan: p.songPan, voicePan: p.voicePan };
+  }
+  function trackSettingsOf(ts) { return { name: ts.name, offsetSec: ts.offsetSec, pitch: ts.pitch, volume: ts.volume, mute: ts.mute, pan: ts.pan }; }
+  function cuesOf(p) { return (p.cues || []).map(function (c) { return { bar: c.bar, label: c.label, lead: c.lead, style: c.style, custom: c.custom || undefined }; }); }
+  function sectionsOf(p) {
+    return p.sections.map(function (s) { return { bars: s.bars, toEnd: s.toEnd, bpm: s.bpm, num: s.num, den: s.den, offsetSec: s.offsetSec, pattern: s.pattern }; });
+  }
+
   // embed = true also stores the song's original file (base64) so the project is self-contained.
   IO.projectToJSON = function (embed) {
     var S = CT.state, A = CT.audio, p = S.project;
@@ -53,17 +62,20 @@
       app: APP_ID,
       version: 1,
       song: songObj,
-      settings: { countInBars: p.countInBars, clickVolume: p.clickVolume, songVolume: p.songVolume, voiceVolume: p.voiceVolume, speed: p.speed || 1, pitch: p.pitch || 0, clickPan: p.clickPan, songPan: p.songPan, voicePan: p.voicePan },
+      settings: settingsOf(p),
       tracks: (p.tracks || []).map(function (ts, i) {
-        var t = A.tracks[i], o = { name: ts.name, offsetSec: ts.offsetSec, pitch: ts.pitch, volume: ts.volume, mute: ts.mute, pan: ts.pan };
+        var t = A.tracks[i], o = trackSettingsOf(ts);
         if (t) { o.size = t.size; o.duration = t.duration; o.hash = t.hash; if (embed && t.bytes) { o.type = t.type || ''; o.encoding = 'base64'; o.data = toBase64(t.bytes); } }
         return o;
       }),
-      cues: (p.cues || []).map(function (c) { return { bar: c.bar, label: c.label, lead: c.lead, style: c.style, custom: c.custom || undefined }; }),
-      sections: p.sections.map(function (s) {
-        return { bars: s.bars, toEnd: s.toEnd, bpm: s.bpm, num: s.num, den: s.den, offsetSec: s.offsetSec, pattern: s.pattern };
-      })
+      cues: cuesOf(p),
+      sections: sectionsOf(p)
     };
+  };
+
+  // The project as a plain description without any audio (used for setlist files, where the audio travels as separate files).
+  IO.projectData = function (p, songRef) {
+    return { app: APP_ID, version: 1, song: songRef || null, settings: settingsOf(p), tracks: (p.tracks || []).map(trackSettingsOf), cues: cuesOf(p), sections: sectionsOf(p) };
   };
 
   IO.parseProject = function (text) {
@@ -110,6 +122,8 @@
     a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
   }
+
+  IO.download = download;
 
   IO.saveProject = function () {
     var A = CT.audio, S = CT.state;

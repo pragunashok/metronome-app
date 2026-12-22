@@ -9,6 +9,50 @@
 <body>
 <div class="app">
 
+  <!-- Setlist (left side) -->
+  <aside class="panel dropzone" id="slPanel" data-drop="Drop project files (.clicktrack.json) here">
+    <div class="row between">
+      <div class="row tight"><h2>Setlist</h2><span class="hint" id="slCount" style="margin:0"></span></div>
+      <div class="row tight">
+        <button id="slPrev" title="Previous song">&#9198;</button>
+        <button id="slNext" title="Next song">&#9197;</button>
+        <button id="slClose" class="iconbtn drawer-only" title="Close the setlist">&#10005;</button>
+      </div>
+    </div>
+    <div class="noperf">
+      <div class="row tight" style="margin-top:10px">
+        <button id="slAddCur" title="Adds the song that is on screen, with its tracks and settings">+ Add current song</button>
+        <button id="slAddFiles" title="Add saved project files (.clicktrack.json), several at once">+ Add project files…</button>
+        <input type="file" id="slFile" accept=".json,application/json" multiple hidden>
+      </div>
+      <div class="dndhint" style="margin-top:3px">or drop .clicktrack.json files onto this panel</div>
+      <div class="slsave">
+        <input type="text" id="slName" placeholder="Setlist name" maxlength="80" aria-label="Setlist name">
+        <div class="row tight" style="margin-top:6px">
+          <button id="slSave" title="Saves the whole setlist (order, settings and all audio) as one .setlist.zip file">Save setlist…</button>
+          <button id="slOpen" title="Opens a .setlist.zip and replaces the current setlist">Open setlist…</button>
+          <input type="file" id="slZip" accept=".zip,application/zip" hidden>
+        </div>
+        <div class="dndhint" style="margin-top:3px">or drop a .setlist.zip onto this panel</div>
+        <div class="hint warn" id="slUnsaved" style="margin:4px 0 0"></div>
+      </div>
+      <div class="slmode">
+        <div class="slmodehead">When a song ends</div>
+        <label class="inline"><input type="radio" name="slMode" value="none"> Do nothing</label>
+        <label class="inline"><input type="radio" name="slMode" value="next"> Switch to the next song and wait</label>
+        <label class="inline"><input type="radio" name="slMode" value="play"> Switch to the next song and play it</label>
+      </div>
+    </div>
+    <ol id="slList" class="sllist"></ol>
+    <div class="hint" id="slEmpty">No songs yet. Get a song on screen (load it, or open a project), then press "+ Add current song". Or add saved project files.</div>
+    <div class="hint" id="slStatus"></div>
+    <div class="noperf">
+      <div class="hint">Drag songs to reorder them. Click one to load it. Edits you make to a song are kept in the setlist when you move to another song. The next song is prepared in the background. The setlist is only kept in this page: save it as a .setlist.zip, and open that file next time.</div>
+      <button id="slPerf" class="accent" style="margin-top:10px" title="Hides everything except the setlist, the waveform and the transport">Performance mode</button>
+    </div>
+  </aside>
+  <button id="slToggle" title="Show the setlist">&#9776; Setlist</button>
+
   <header class="top">
     <h1>Click Track Builder</h1>
     <a href="index.html" class="navlink">&larr; Back to metronome</a>
@@ -34,22 +78,29 @@
 
   <!-- Transport + waveform -->
   <section class="panel dropzone" id="wfPanel" data-drop="Drop the song here">
+    <div class="perfbar" id="perfBar">
+      <button id="perfPrev" title="Previous song (Page Up)">&#9198;</button>
+      <div class="perftext"><div id="perfTitle"></div><div id="perfSub"></div></div>
+      <button id="perfNext" title="Next song (Page Down)">&#9197;</button>
+      <button id="perfFull" title="Full screen on / off">&#9974; Full screen</button>
+      <button id="perfExit" title="Leave performance mode (Esc)">Exit</button>
+    </div>
     <div class="row">
       <button id="btnStop" title="Stop and go to the start">⏹ Stop</button>
       <button id="btnPlay" class="primary">▶ Play</button>
       <span class="time" id="timeDisp">0:00.000</span>
       <span class="hint" id="posDisp" style="margin:0"></span>
-      <span class="sep"></span>
-      <label class="inline"><input type="checkbox" id="loopSec"> Loop selected section</label>
+      <span class="sep noperf"></span>
+      <label class="inline noperf"><input type="checkbox" id="loopSec"> Loop selected section</label>
       <label class="inline"><input type="checkbox" id="follow" checked> Follow playhead</label>
-      <label class="inline" title="On: the highlighted section changes to match the part of the song being played. Off: it stays on the section you picked."><input type="checkbox" id="selFollow" checked> Highlighted section follows playback</label>
+      <label class="inline noperf" title="On: the highlighted section changes to match the part of the song being played. Off: it stays on the section you picked."><input type="checkbox" id="selFollow" checked> Highlighted section follows playback</label>
       <span class="sep"></span>
       <button id="zoomOut" title="Zoom out">−</button>
       <button id="zoomIn" title="Zoom in">+</button>
       <button id="zoomFit">Fit</button>
     </div>
     <div class="wf-scroll" id="wfScroll"><div class="wf-spacer" id="wfSpacer"></div><canvas id="wfCanvas"></canvas></div>
-    <div class="hint">Click the waveform to move the playhead and select that section. Ctrl + mouse wheel zooms, Shift + wheel scrolls. Space plays and pauses.</div>
+    <div class="hint noperf">Click the waveform to move the playhead and select that section. Ctrl + mouse wheel zooms, Shift + wheel scrolls. Space plays and pauses.</div>
   </section>
 
   <!-- Mix -->
@@ -296,5 +347,7 @@
 <script src="js/waveform.js"></script>
 <script src="js/io.js"></script>
 <script src="js/app.js"></script>
+<script src="js/zip.js"></script>
+<script src="js/setlist.js"></script>
 </body>
 </html>

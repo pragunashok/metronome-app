@@ -53,8 +53,10 @@
     } catch (e) { /* ignore */ }
     S.project = TL.newProject();
   }
+  var changeHook = null;            // the setlist uses this to know that the loaded song was edited
   function saveLocal() {
     try { root.localStorage.setItem(LS_KEY, JSON.stringify({ project: S.project, songRef: songRef() })); } catch (e) { /* ignore */ }
+    if (changeHook) changeHook();
   }
 
   // ---------- timeline rebuild ----------
@@ -555,7 +557,7 @@
 
   function syncSettingsUI() {
     var p = S.project;
-    requestSpeed(p.speed || 1);
+    var speedDone = requestSpeed(p.speed || 1);
     $('clickVol').value = Math.round(p.clickVolume * 100);
     $('voiceVol').value = Math.round(p.voiceVolume * 100);
     A.voiceVol = p.voiceVolume;
@@ -567,6 +569,39 @@
     A.clickPan = p.clickPan; A.songPan = p.songPan; A.voicePan = p.voicePan;
     renderTracks();
     A.applyVolumes();
+    return speedDone;
+  }
+
+  // Puts a prepared setlist entry on screen: { project, songRef, song, tracks } (already decoded, and stretched if needed).
+  function adoptPrepared(prep) {
+    A.pause();
+    var old = A.tracks;
+    A.useSong(prep.song);
+    old.forEach(function (t) { A.disposeTrack(t); });
+    A.tracks = prep.tracks;
+    S.project = TL.normalizeProject(prep.project); S.songRef = prep.songRef; S.sel = 0;
+    S.tl = TL.compute(S.project, A.song ? A.song.duration : 0);
+    if (CT.resetDetect) CT.resetDetect();
+    renderCues();
+    var ready = syncSettingsUI();
+    rebuild();
+    renderEditor();
+    A.playhead = -S.tl.lead;
+    A.onFrame(A.playhead);
+    W.fit();
+    updateSongInfo(IO.compareSong(S.songRef, A.song));
+    return ready;
+  }
+
+  // A copy of what is on screen, in the form a setlist entry keeps: settings plus the original audio files.
+  function snapshotCurrent() {
+    function fileOf(o) { return o && o.bytes ? new root.File([o.bytes], o.name, { type: o.type || '' }) : null; }
+    return {
+      project: clone(S.project),
+      songRef: songRef(),
+      songFile: fileOf(A.song),
+      trackFiles: S.project.tracks.map(function (ts, i) { return fileOf(A.tracks[i]); })
+    };
   }
 
   function onProjectFile(file) {
@@ -583,6 +618,7 @@
         return Promise.all(r.trackFiles.map(function (f) { return f ? A.makeTrack(f) : null; }));
       }).then(function (objs) { r.trackObjs = objs; return r; });
     }).then(function (r) {
+      if (CT.setlist) CT.setlist.leave();        // keeps edits made to the setlist song that was on screen
       A.tracks.forEach(function (t) { A.disposeTrack(t); });
       A.tracks = r.project.tracks.map(function (ts, i) { return r.trackObjs[i] || null; });
       S.project = r.project; S.songRef = r.songRef; S.sel = 0;
@@ -624,6 +660,7 @@
       if (!root.confirm('Start a new project? The current project and song are cleared from this page. Save the project first if you want to keep it.')) return;
       A.stop && A.stop();
       try { root.localStorage.removeItem(LS_KEY); } catch (e) { /* ignore */ }
+      if (CT.setlist) CT.setlist.allowUnload = true;
       root.location.reload();
     });
     $('btnLoadSong').addEventListener('click', function () { $('songFile').click(); });
@@ -680,7 +717,8 @@
       e.preventDefault();
       var z = zoneOf(e); dragDepth = 0; setZone(null);
       var files = Array.prototype.slice.call(e.dataTransfer.files || []);
-      if (!z) { setMsg('Drop the song on the waveform, or backing tracks on the Backing tracks panel.', 'err'); return; }
+      if (!z) { setMsg('Drop the song on the waveform, backing tracks on the Backing tracks panel, or project files and .setlist.zip files on the Setlist.', 'err'); return; }
+      if (z.id === 'slPanel') { if (CT.setlist) CT.setlist.addFiles(files); return; }
       var audio = files.filter(isAudioFile);
       if (!audio.length) { setMsg('That is not an audio file (mp3, wav, flac, ogg, m4a…).', 'err'); return; }
       if (z.id === 'wfPanel') {
@@ -856,7 +894,8 @@
       det.undo = null; $('detUndo').hidden = true; $('detApplyNote').textContent = 'Undone.';
       rebuild(); renderEditor(); W.draw();
     });
-    if (CT.audio) { var oldLoad = A.loadSong; A.loadSong = function () { det.undo = null; $('detUndo').hidden = true; detReset(); return oldLoad.apply(A, arguments); }; }
+    CT.resetDetect = function () { det.undo = null; $('detUndo').hidden = true; detReset(); };
+    if (CT.audio) { var oldLoad = A.loadSong; A.loadSong = function () { CT.resetDetect(); return oldLoad.apply(A, arguments); }; }
     $('voiceVol').addEventListener('input', function () { S.project.voiceVolume = this.value / 100; A.voiceVol = S.project.voiceVolume; A.applyVolumes(); saveLocal(); });
     $('muteVoice').addEventListener('change', function () { A.muteVoice = this.checked; A.applyVolumes(); });
     $('cueAdd').addEventListener('click', function () {
@@ -1067,4 +1106,11 @@
   updateSongInfo(null);
   W.fit();
   A.onFrame(A.playhead);
+
+  // What the setlist (js/setlist.js) needs from this file.
+  CT.app = {
+    setMsg: setMsg, fmtTime: fmtTime, adopt: adoptPrepared, snapshot: snapshotCurrent,
+    onChange: function (fn) { changeHook = fn; },
+    hasLoadedSong: function () { return !!A.song || S.project.tracks.length > 0; }
+  };
 })(typeof window !== 'undefined' ? window : globalThis);

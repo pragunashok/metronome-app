@@ -149,3 +149,64 @@ button.danger:hover:not(:disabled) { background: #6a2a2a; }
 .dropzone.dropping { outline: 2px dashed #ffd23d; outline-offset: -3px; }
 .dropzone.dropping::after { content: attr(data-drop); position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   background: rgba(20, 22, 27, 0.78); color: #ffd23d; font-size: 20px; font-weight: 600; pointer-events: none; z-index: 5; border-radius: inherit; }
+
+
+/* ---- setlist (left side) ---- */
+#slPanel { position: fixed; left: 16px; top: 20px; width: 260px; max-height: calc(100vh - 40px); overflow-y: auto; margin: 0; z-index: 30; }
+#slToggle { display: none; }
+.drawer-only { display: none; }
+@media (min-width: 1700px) {
+  #slPanel { width: calc((100vw - 1180px) / 2 - 40px); min-width: 230px; max-width: 360px; }
+}
+@media (max-width: 1699px) {
+  #slPanel { left: 0; top: 0; bottom: 0; max-height: none; width: 330px; max-width: 92vw; border-radius: 0 12px 12px 0;
+    transform: translateX(-105%); transition: transform 0.18s ease; box-shadow: 4px 0 24px rgba(0,0,0,0.55); }
+  #slPanel.open { transform: none; }
+  #slToggle { display: block; position: fixed; left: 10px; top: 10px; z-index: 31; }
+  .drawer-only { display: inline-block; }
+  body.perf #slPanel { position: static; transform: none; width: auto; max-width: none; border-radius: 12px; box-shadow: none; max-height: 34vh; margin-bottom: 14px; }
+  body.perf #slToggle, body.perf .drawer-only { display: none; }
+}
+.slmode { margin-top: 12px; padding: 8px 10px; border: 1px solid #2c313b; border-radius: 8px; }
+.slmode label { display: flex; margin: 3px 0; }
+.slmodehead { font-size: 0.75rem; color: var(--muted); margin-bottom: 4px; }
+.sllist { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.slitem { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; background: #20242d; border: 1px solid transparent; cursor: pointer; position: relative; }
+.slitem:hover { background: #272c37; }
+.slitem.cur { border-color: var(--accent); background: #3a3513; }
+.slitem.loading { opacity: 0.6; }
+.slitem.dragging { opacity: 0.4; }
+.slitem.dropbefore::before, .slitem.dropafter::after { content: ''; position: absolute; left: 4px; right: 4px; height: 3px; border-radius: 2px; background: #4fd1c5; }
+.slitem.dropbefore::before { top: -4px; }
+.slitem.dropafter::after { bottom: -4px; }
+.slgrip { color: #596070; cursor: grab; letter-spacing: -2px; user-select: none; }
+.slnum { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 1.4em; text-align: right; }
+.slbody { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sltitle { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slsub { color: var(--muted); font-size: 0.72rem; }
+.sltag { font-size: 0.68rem; color: var(--muted); border: 1px solid #3a3f4a; border-radius: 10px; padding: 1px 7px; white-space: nowrap; }
+.sltag.ok { color: #8fd68f; border-color: #3d6b46; }
+.slrm { padding: 2px 7px; font-size: 0.75rem; background: transparent; border-color: transparent; color: var(--muted); }
+.slrm:hover:not(:disabled) { color: #ff8a6a; background: #343945; }
+
+/* ---- performance mode: only the setlist, the waveform with its tracks and the transport ---- */
+.perfbar { display: none; }
+body.perf .app > *:not(#wfPanel):not(#slPanel):not(#slToggle) { display: none !important; }
+body.perf .noperf { display: none !important; }
+body.perf .perfbar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.perftext { flex: 1; min-width: 0; }
+#perfTitle { font-size: 1.7rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#perfSub { color: var(--muted); font-size: 0.9rem; }
+body.perf .perfbar button { padding: 10px 16px; font-size: 1rem; }
+body.perf #btnPlay, body.perf #btnStop { padding: 12px 28px; font-size: 1.1rem; }
+body.perf .time { font-size: 1.8rem; }
+body.perf { padding-bottom: 16px; }
+@media (min-width: 900px) and (max-width: 1699px) {
+  /* performance mode on a laptop: the setlist sits beside the waveform instead of above it */
+  body.perf #slPanel { position: fixed; left: 16px; top: 20px; bottom: auto; width: 262px; max-height: calc(100vh - 40px); transform: none;
+    border-radius: 12px; box-shadow: none; margin: 0; }
+  body.perf .app { max-width: none; width: auto; flex: 1; margin-left: 290px; }
+}
+#slPanel.open + #slToggle { display: none !important; }
+.slsave { margin-top: 12px; padding-top: 10px; border-top: 1px solid #2c313b; }
+.slsave input[type=text] { width: 100%; box-sizing: border-box; }

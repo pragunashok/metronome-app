@@ -7,23 +7,41 @@
 
   var W = CT.wave = { pps: 60, follow: true, onSeek: null };
   var scroll, spacer, canvas;
-  var MAIN_H = 230, LANE_H = Math.round(MAIN_H / 3);          // backing-track lanes are a third of the main height
+  var MAIN_H = 230;                                  // backing-track lanes are a third of the main height
+  W.mainH = 0;                                       // 0 = default height; performance mode sets a bigger one
   var LANE_COLORS = ['#58b36a', '#c97bd1', '#e0a43a', '#4fb8c9'];
 
-  W.computePeaks = function (buf) {
-    var len = buf.length, nb = Math.ceil(len / BIN);
-    var mins = new Float32Array(nb), maxs = new Float32Array(nb);
-    for (var c = 0; c < buf.numberOfChannels; c++) {
-      var d = buf.getChannelData(c);
-      for (var b = 0; b < nb; b++) {
-        var s = b * BIN, e = Math.min(len, s + BIN);
-        var mn = d[s], mx = d[s];
-        for (var i = s + 1; i < e; i++) { var v = d[i]; if (v < mn) mn = v; else if (v > mx) mx = v; }
-        if (c === 0) { mins[b] = mn; maxs[b] = mx; }
-        else { if (mn < mins[b]) mins[b] = mn; if (mx > maxs[b]) maxs[b] = mx; }
-      }
+  // Peaks for samples of channel c in bins [b0, b1) (c = 0 writes, later channels widen what is there).
+  function peaksRange(buf, c, b0, b1, mins, maxs) {
+    var len = buf.length, d = buf.getChannelData(c);
+    for (var b = b0; b < b1; b++) {
+      var s = b * BIN, e = Math.min(len, s + BIN);
+      var mn = d[s], mx = d[s];
+      for (var i = s + 1; i < e; i++) { var v = d[i]; if (v < mn) mn = v; else if (v > mx) mx = v; }
+      if (c === 0) { mins[b] = mn; maxs[b] = mx; }
+      else { if (mn < mins[b]) mins[b] = mn; if (mx > maxs[b]) maxs[b] = mx; }
     }
+  }
+  W.computePeaks = function (buf) {
+    var nb = Math.ceil(buf.length / BIN);
+    var mins = new Float32Array(nb), maxs = new Float32Array(nb);
+    for (var c = 0; c < buf.numberOfChannels; c++) peaksRange(buf, c, 0, nb, mins, maxs);
     return { mins: mins, maxs: maxs, bin: BIN, sr: buf.sampleRate, nb: nb };
+  };
+  // Same result, worked out in small slices so a song that is playing is not disturbed (used when a song is prepared in advance).
+  W.computePeaksAsync = function (buf) {
+    var nb = Math.ceil(buf.length / BIN), mins = new Float32Array(nb), maxs = new Float32Array(nb), SLICE = 4096;
+    return new Promise(function (resolve) {
+      var c = 0, b = 0;
+      (function step() {
+        var to = Math.min(nb, b + SLICE);
+        peaksRange(buf, c, b, to, mins, maxs);
+        b = to;
+        if (b >= nb) { c++; b = 0; }
+        if (c < buf.numberOfChannels) { setTimeout(step, 0); return; }
+        resolve({ mins: mins, maxs: maxs, bin: BIN, sr: buf.sampleRate, nb: nb });
+      })();
+    });
   };
 
   W.init = function (scrollEl, spacerEl, canvasEl) {
@@ -103,9 +121,10 @@
     var A = CT.audio, tl = CT.state.tl, S = CT.state;
     var dpr = root.devicePixelRatio || 1;
     var nLanes = S.project && S.project.tracks ? S.project.tracks.length : 0;
-    var wantH = (MAIN_H + nLanes * LANE_H) + 'px';
+    var MH = W.mainH || MAIN_H, LANE_H = Math.round(MH / 3);
+    var wantH = (MH + nLanes * LANE_H) + 'px';
     if (canvas.style.height !== wantH) canvas.style.height = wantH;
-    var w = canvas.clientWidth, h = canvas.clientHeight, mh = MAIN_H;
+    var w = canvas.clientWidth, h = canvas.clientHeight, mh = MH;
     if (!w || !h) return;
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
       canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
