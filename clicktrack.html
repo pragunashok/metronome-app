@@ -16,9 +16,11 @@
       <div class="row tight">
         <button id="slPrev" title="Previous song">&#9198;</button>
         <button id="slNext" title="Next song">&#9197;</button>
+        <button id="slCollapse" class="iconbtn wide-only" title="Hide the setlist (it stays in memory; use the Setlist button to bring it back)">&#9664; Hide</button>
         <button id="slClose" class="iconbtn drawer-only" title="Close the setlist">&#10005;</button>
       </div>
     </div>
+    <div class="hint" id="slTotal" style="margin:6px 0 0"></div>
     <div class="noperf">
       <div class="row tight" style="margin-top:10px">
         <button id="slAddCur" title="Adds the song that is on screen, with its tracks and settings">+ Add current song</button>
@@ -100,6 +102,18 @@
       <button id="zoomFit">Fit</button>
     </div>
     <div class="wf-scroll" id="wfScroll"><div class="wf-spacer" id="wfSpacer"></div><canvas id="wfCanvas"></canvas></div>
+    <div class="row noperf trimrow" id="trimRow">
+      <b>Trim</b>
+      <label class="inline">start <input type="number" id="trimStart" min="0" step="0.01" value="0" style="width:6.5em"> s</label>
+      <button id="trimStartSet" title="Use the playhead position as the start of the song">Set to playhead</button>
+      <label class="inline">end <input type="number" id="trimEnd" min="0" step="0.01" value="0" style="width:6.5em"> s</label>
+      <button id="trimEndSet" title="Use the playhead position as the end of the song">Set to playhead</button>
+      <span class="sep"></span>
+      <button id="trimAuto" title="Find the silence before the song starts and after it ends">Auto-detect silence</button>
+      <label class="inline" title="Anything quieter than this counts as silence">below <select id="trimThr"><option value="-40">−40 dB</option><option value="-50" selected>−50 dB</option><option value="-60">−60 dB</option><option value="-70">−70 dB</option></select></label>
+      <button id="trimReset">Reset</button>
+      <span class="hint" id="trimInfo" style="margin:0"></span>
+    </div>
     <div class="hint noperf">Click the waveform to move the playhead and select that section. Ctrl + mouse wheel zooms, Shift + wheel scrolls. Space plays and pauses.</div>
   </section>
 

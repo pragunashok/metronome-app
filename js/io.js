@@ -43,7 +43,7 @@
   }
 
   function settingsOf(p) {
-    return { countInBars: p.countInBars, clickVolume: p.clickVolume, songVolume: p.songVolume, voiceVolume: p.voiceVolume, speed: p.speed || 1, pitch: p.pitch || 0, clickPan: p.clickPan, songPan: p.songPan, voicePan: p.voicePan };
+    return { countInBars: p.countInBars, trimStart: p.trimStart || 0, trimEnd: p.trimEnd || 0, clickVolume: p.clickVolume, songVolume: p.songVolume, voiceVolume: p.voiceVolume, speed: p.speed || 1, pitch: p.pitch || 0, clickPan: p.clickPan, songPan: p.songPan, voicePan: p.voicePan };
   }
   function trackSettingsOf(ts) { return { name: ts.name, offsetSec: ts.offsetSec, pitch: ts.pitch, volume: ts.volume, mute: ts.mute, pan: ts.pan }; }
   function cuesOf(p) { return (p.cues || []).map(function (c) { return { bar: c.bar, label: c.label, lead: c.lead, style: c.style, custom: c.custom || undefined }; }); }
@@ -160,9 +160,10 @@
     var clickMono = new Float32Array(N);
 
     var i, ev, n;
+    var T0 = A.trimStart(), T1 = A.trimEnd(), trimEnd = !!song && T1 < song.duration - 1e-6;
     for (i = 0; i < tl.events.length; i++) {
       ev = tl.events[i];
-      if (!ev.kinds.length) continue;
+      if (!ev.kinds.length || !A.inTrim(ev, tl)) continue;
       var smp = CT.synth.get(ev.kinds, CT.tl.clickDur(tl, ev, rate), sr);
       var start = Math.round((ev.time / rate + lead) * sr);
       n = Math.min(smp.length, N - start);
@@ -171,7 +172,7 @@
     var voice = new Float32Array(N);
     CT.tl.voiceEvents(tl, p, rate, A.voiceDur).forEach(function (ve) {
       var vb = A.voiceBuffers[ve.key];
-      if (!vb) return;
+      if (!vb || !A.inTrim(ve, tl)) return;
       var vd = vb.getChannelData(0), vs = Math.round((ve.time / rate + lead) * sr);
       var vn = Math.min(vd.length, N - vs);
       for (var q2 = 0; q2 < vn; q2++) voice[vs + q2] += vd[q2];
@@ -186,7 +187,8 @@
       var buf = A.activeBuffer();
       if (!buf) throw new Error('The song has not been prepared for this speed yet.');
       var sc = stereoOf(buf);
-      mixInto(left, right, Math.round(lead * sr), sc[0], sc[1], p.songPan, p.songVolume, buf.length);
+      var s0 = T0 > 0 ? Math.round(T0 / rate * sr) : 0, s1 = trimEnd ? Math.min(buf.length, Math.round(T1 / rate * sr)) : buf.length;
+      if (s1 > s0) mixInto(left, right, Math.round(lead * sr) + s0, sc[0].subarray(s0, s1), sc[1].subarray(s0, s1), p.songPan, p.songVolume, s1 - s0);
     }
     (p.tracks || []).forEach(function (ts, i) {
       var t = A.tracks[i];
@@ -194,14 +196,27 @@
       var tb = A.trackBuffer(t);
       if (!tb) throw new Error('Track ' + (i + 1) + ' has not been prepared for this speed and pitch yet.');
       var tc = stereoOf(tb);
-      mixInto(left, right, Math.round((ts.offsetSec / rate + lead) * sr), tc[0], tc[1], ts.pan, ts.volume, tb.length);
+      var off = ts.offsetSec || 0;
+      var i0 = T0 > 0 ? Math.max(0, Math.round((T0 - off) / rate * sr)) : 0;
+      var i1 = trimEnd ? Math.min(tb.length, Math.round((T1 - off) / rate * sr)) : tb.length;
+      if (i1 > i0) mixInto(left, right, Math.round((off / rate + lead) * sr) + i0, tc[0].subarray(i0, i1), tc[1].subarray(i0, i1), ts.pan, ts.volume, i1 - i0);
     });
     for (i = 0; i < N; i++) {
       var a = left[i], b = right[i];
       left[i] = a > 1 ? 1 : a < -1 ? -1 : a;
       right[i] = b > 1 ? 1 : b < -1 ? -1 : b;
     }
-    return { left: left, right: right, sr: sr, seconds: N / sr };
+    // cut to the trim: everything shares one time axis, so cutting the mixed result keeps clicks and tracks locked together
+    var c0 = 0, c1 = N;
+    if (T0 > 0) c0 = Math.min(N, Math.max(0, Math.round((A.beginPos() + tl.lead) / rate * sr)));
+    if (trimEnd) c1 = Math.max(c0, Math.min(N, Math.round((T1 + tl.lead) / rate * sr)));
+    if (c0 > 0 || c1 < N) {
+      left = left.subarray(c0, c1); right = right.subarray(c0, c1);
+      var F = Math.min(Math.round(0.008 * sr), left.length >> 1);
+      if (c0 > 0 && A.beginPos() >= T0 - 1e-9) for (i = 0; i < F; i++) { left[i] *= i / F; right[i] *= i / F; }
+      if (c1 < N) for (i = 0; i < F; i++) { var q = left.length - 1 - i; left[q] *= i / F; right[q] *= i / F; }
+    }
+    return { left: left, right: right, sr: sr, seconds: left.length / sr };
   };
 
   function toInt16(src, from, to) {

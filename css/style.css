@@ -155,7 +155,12 @@ button.danger:hover:not(:disabled) { background: #6a2a2a; }
 #slPanel { position: fixed; left: 16px; top: 20px; width: 260px; max-height: calc(100vh - 40px); overflow-y: auto; margin: 0; z-index: 30; }
 #slToggle { display: none; }
 .drawer-only { display: none; }
+.wide-only { display: none; }
 @media (min-width: 1700px) {
+  .wide-only { display: inline-block; }
+  body.slhidden:not(.perf) #slPanel { display: none; }
+  body.slhidden:not(.perf) #slToggle { display: block; position: fixed; left: 16px; top: 20px; z-index: 31; }
+  body.perf .wide-only { display: none; }
   #slPanel { width: calc((100vw - 1180px) / 2 - 40px); min-width: 230px; max-width: 360px; }
 }
 @media (max-width: 1699px) {

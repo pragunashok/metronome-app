@@ -93,6 +93,8 @@
     var st = raw.settings || raw;
     return {
       countInBars: clamp(Math.round(+st.countInBars || 0), 0, 16),
+      trimStart: isFinite(+st.trimStart) && +st.trimStart > 0 ? Math.round(+st.trimStart * 1000) / 1000 : 0,
+      trimEnd: isFinite(+st.trimEnd) && +st.trimEnd > 0 ? Math.round(+st.trimEnd * 1000) / 1000 : 0,
       clickVolume: isFinite(+st.clickVolume) && st.clickVolume !== undefined ? clamp(+st.clickVolume, 0, 1) : 0.8,
       speed: isFinite(+st.speed) && +st.speed > 0 ? clamp(Math.round(+st.speed * 1000) / 1000, 0.5, 2) : 1,
       clickPan: isFinite(+st.clickPan) && st.clickPan !== null && st.clickPan !== '' ? clamp(+st.clickPan, -1, 1) : -1,

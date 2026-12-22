@@ -122,25 +122,31 @@
     return t.cache[skey(A.speed, t.applied)] || null;
   };
   function stopTrackSrcs() {
-    trackSrcs.forEach(function (s) { try { s.stop(); } catch (e) {} try { s.disconnect(); } catch (e2) {} });
+    trackSrcs.forEach(dropSrc);
     trackSrcs = [];
   }
   // Starts every track for a pass: song position p is heard at context time startCtx; the pass ends at endCtx (or never).
   function startTracks(p, startCtx, endCtx) {
-    var r = A.speed;
+    var r = A.speed, T0 = A.trimStart(), T1 = A.trimEnd(), trimEnd = A.song && T1 < A.song.duration - 1e-6;
     A.tracks.forEach(function (t, i) {
       var buf = A.trackBuffer(t);
       if (!buf) return;
-      var tt = p - (tsettings(i).offsetSec || 0), at = startCtx, off;
-      if (tt < 0) { at = startCtx - tt / r; off = 0; } else { off = tt / r; }
+      var pe = Math.max(p, T0);                         // song time at which this track's audio really starts
+      var tt = pe - (tsettings(i).offsetSec || 0), at = startCtx + (pe - p) / r, off;
+      if (tt < 0) { at -= tt / r; off = 0; } else { off = tt / r; }
       if (off >= buf.duration - 1e-4) return;
-      if (endCtx !== null && endCtx !== undefined && at >= endCtx) return;
+      var hasEnd = endCtx !== null && endCtx !== undefined;
+      if (hasEnd && at >= endCtx) return;
+      var stopAt = null;
+      if (!hasEnd && trimEnd) stopAt = startCtx + (T1 - p) / r;
+      if (stopAt !== null && at >= stopAt) return;
       var s = A.ctx.createBufferSource();
-      s.buffer = buf; s.connect(t.gain);
+      s.buffer = buf;
+      fadeNode(s, t.gain, at, !hasEnd && T0 > 0 && p <= T0 + 1e-9 && tt >= 0, stopAt);
       s.start(at, off);
-      if (endCtx !== null && endCtx !== undefined) s.stop(endCtx);
+      if (hasEnd) s.stop(endCtx); else if (stopAt !== null) s.stop(stopAt);
       trackSrcs.push(s);
-      s.onended = function () { var k = trackSrcs.indexOf(s); if (k >= 0) trackSrcs.splice(k, 1); try { s.disconnect(); } catch (e) {} };
+      s.onended = function () { var k = trackSrcs.indexOf(s); if (k >= 0) trackSrcs.splice(k, 1); dropSrc(s); };
     });
   }
 
@@ -169,7 +175,7 @@
   A.planVoice = function () {
     var tl = CT.state.tl;
     var v = CT.tl.voiceEvents(tl, CT.state.project, A.speed, A.voiceDur);
-    planEvents = tl.events.concat(v).sort(function (a, b) { return a.time - b.time; });
+    planEvents = tl.events.concat(v).filter(function (e) { return A.inTrim(e, tl); }).sort(function (a, b) { return a.time - b.time; });
     return planEvents;
   };
 
@@ -234,9 +240,57 @@
     return next();
   };
 
+  // ---- trim: the song, backing tracks and clicks are cut to [trimStart, trimEnd] without moving anything
+  // (every time stays in the original song's time, so clicks and tracks stay locked to the audio).
+  var FADE = 0.008;
+  A.trimStart = function () {
+    var t = +CT.state.project.trimStart || 0;
+    return A.song && t > 0 ? Math.min(t, Math.max(0, A.song.duration - 0.05)) : 0;
+  };
+  A.trimEnd = function () {
+    if (!A.song) return 0;
+    var t = +CT.state.project.trimEnd || 0, d = A.song.duration;
+    return t > 0 && t < d - 0.01 ? Math.max(t, A.trimStart() + 0.05) : d;
+  };
+  A.isTrimmed = function () { return !!A.song && (A.trimStart() > 0 || A.trimEnd() < A.song.duration - 1e-6); };
+  // A click (or spoken cue) is played unless it falls outside the trim. Count-in clicks still play when the song's first bar is inside the trim.
+  A.inTrim = function (ev, tl) {
+    var T0 = A.trimStart(), T1 = A.trimEnd();
+    if (ev.time >= T1 - 1e-9 && A.song && T1 < A.song.duration - 1e-6) return false;
+    if (T0 <= 0) return true;
+    if (ev.time >= T0 - 1e-9) return true;
+    return !!ev.countIn && tl.starts.length > 0 && tl.starts[0] >= T0 - 1e-9;
+  };
+  // Where playback (and Stop) starts: the count-in if there is one, otherwise the start of the trimmed song.
+  A.beginPos = function () {
+    var tl = CT.state.tl, T0 = A.trimStart();
+    if (T0 <= 0) return -tl.lead;
+    for (var i = 0; i < tl.events.length; i++) {
+      if (A.inTrim(tl.events[i], tl)) return Math.min(T0, tl.events[i].time);
+    }
+    return T0;
+  };
+  function fadeNode(src, dest, at, fadeIn, stopAt) {
+    if (!fadeIn && stopAt === null) { src.connect(dest); return; }
+    var g = A.ctx.createGain();
+    src.connect(g); g.connect(dest);
+    g.gain.setValueAtTime(fadeIn ? 0 : 1, at);
+    if (fadeIn) g.gain.linearRampToValueAtTime(1, at + FADE);
+    if (stopAt !== null) {
+      g.gain.setValueAtTime(1, Math.max(at + (fadeIn ? FADE : 0), stopAt - FADE));
+      g.gain.linearRampToValueAtTime(0, stopAt);
+    }
+    src._g = g;
+  }
+  function dropSrc(s) {
+    try { s.stop(); } catch (e) {}
+    try { s.disconnect(); } catch (e2) {}
+    if (s._g) { try { s._g.disconnect(); } catch (e3) {} s._g = null; }
+  }
+
   A.endTime = function () {
     var tl = CT.state.tl;
-    if (A.song) return A.song.duration;
+    if (A.song) return A.trimEnd();
     return tl.events.length ? tl.lastTime + 0.6 : 0;
   };
 
@@ -351,7 +405,7 @@
     var tl = CT.state.tl;
     if (i < 0 || i >= tl.starts.length) return null;
     var s = tl.starts[i], e = tl.ends[i];
-    if (A.song) e = Math.min(e, A.song.duration);
+    if (A.song) { e = Math.min(e, A.trimEnd()); s = Math.max(s, A.trimStart()); }
     return e - s >= 0.05 ? { start: s, end: e } : null;
   };
 
@@ -366,25 +420,28 @@
   };
 
   function stopSong() {
-    if (songSrc) { try { songSrc.stop(); } catch (e) {} try { songSrc.disconnect(); } catch (e2) {} songSrc = null; }
+    if (songSrc) { dropSrc(songSrc); songSrc = null; }
   }
 
   function startSong(p, startCtx) {
     stopSong();
     if (!A.song) return;
     var buf = A.activeBuffer(), r = A.speed;
-    if (!buf || p >= A.song.duration) return;
+    var T0 = A.trimStart(), T1 = A.trimEnd();
+    if (!buf || p >= T1) return;
     var src = A.ctx.createBufferSource();
     src.buffer = buf;
-    src.connect(songGain);
-    var at = startCtx, off = p / r;
-    if (p < 0) { at = startCtx - p / r; off = 0; }
+    var pe = Math.max(p, T0, 0);                         // song time at which the audio really starts
+    var at = startCtx + (pe - p) / r, off = pe / r;
+    var stopAt = !loopRange && T1 < A.song.duration - 1e-6 ? startCtx + (T1 - p) / r : null;
+    fadeNode(src, songGain, at, !loopRange && T0 > 0 && p <= T0 + 1e-9, stopAt);
     if (loopRange) {
       src.loop = true;
       src.loopStart = Math.max(0, loopRange.start) / r;
-      src.loopEnd = Math.min(A.song.duration, loopRange.end) / r;
+      src.loopEnd = Math.min(T1, loopRange.end) / r;
     }
     src.start(at, off);
+    if (stopAt !== null) src.stop(stopAt);
     songSrc = src;
   }
 
@@ -435,7 +492,7 @@
 
   function finish() {
     halt();
-    A.playhead = -CT.state.tl.lead;
+    A.playhead = A.beginPos();
     if (A.onFrame) A.onFrame(A.playhead);
     if (A.onState) A.onState();
     if (A.onEnd) { try { A.onEnd(); } catch (e) { if (root.console) root.console.error(e); } }
@@ -450,8 +507,8 @@
     loopRange = A.loopOn ? A.loopRangeFor(CT.state.sel) : null;
     if (loopRange) {
       if (p < loopRange.start || p >= loopRange.end) p = loopRange.start;
-    } else if (p >= A.endTime() - 0.01 || p < -tl.lead) {
-      p = -tl.lead;
+    } else if (p >= A.endTime() - 0.01 || p < A.beginPos() - 1e-9) {
+      p = A.beginPos();
     }
     t0 = A.ctx.currentTime + 0.1;
     p0 = p;
@@ -476,7 +533,7 @@
 
   A.stop = function () {
     halt();
-    A.playhead = -CT.state.tl.lead;
+    A.playhead = A.beginPos();
     if (A.onFrame) A.onFrame(A.playhead);
     if (A.onState) A.onState();
   };
@@ -496,7 +553,8 @@
   // without touching the song source.
   A.resync = function () {
     if (!A.playing) {
-      if (A.playhead < -CT.state.tl.lead) A.playhead = -CT.state.tl.lead;
+      var bp = A.beginPos();
+      if (A.playhead < bp || A.playhead > A.endTime()) A.playhead = bp;
       return;
     }
     var now = A.ctx.currentTime, pos = A.currentPos();
@@ -514,7 +572,7 @@
       }
       if (songSrc) {
         songSrc.loopStart = Math.max(0, nr.start) / A.speed;
-        songSrc.loopEnd = (A.song ? Math.min(A.song.duration, nr.end) : nr.end) / A.speed;
+        songSrc.loopEnd = (A.song ? Math.min(A.trimEnd(), nr.end) : nr.end) / A.speed;
       }
     }
     p0 = pos; t0 = now; passBase = now; passStartSong = pos;

@@ -59,6 +59,45 @@
     if (changeHook) changeHook();
   }
 
+  // ---------- trim (start / end of the song; the click grid and tracks are not moved) ----------
+  function r3(x) { return Math.round(x * 1000) / 1000; }
+  function updateTrimUI() {
+    var has = !!A.song, d = has ? A.song.duration : 0;
+    ['trimStart', 'trimEnd', 'trimStartSet', 'trimEndSet', 'trimAuto', 'trimReset', 'trimThr'].forEach(function (id) { $(id).disabled = !has; });
+    if (document.activeElement !== $('trimStart')) $('trimStart').value = has ? r3(A.trimStart()) : 0;
+    if (document.activeElement !== $('trimEnd')) $('trimEnd').value = has ? r3(A.trimEnd()) : 0;
+    var info = '';
+    if (has && A.isTrimmed()) {
+      info = 'Playing ' + fmtTime(A.trimEnd() - A.trimStart()) + ' of ' + fmtTime(d) + '.';
+      if (S.tl.starts.length && A.trimStart() > S.tl.starts[0] + 1e-6) info += ' Clicks before the trim start are not played.';
+    } else if (!has) info = 'Load a song to trim it.';
+    $('trimInfo').textContent = info;
+  }
+  function setTrim(which, t, final) {
+    if (!A.song) return;
+    var d = A.song.duration;
+    t = Math.max(0, Math.min(d, +t || 0));
+    if (final && A.playing) A.pause();
+    if (which === 'start') {
+      t = Math.min(t, A.trimEnd() - 0.1);
+      S.project.trimStart = t < 0.005 ? 0 : r3(t);
+    } else {
+      t = Math.max(t, A.trimStart() + 0.1);
+      S.project.trimEnd = t > d - 0.01 ? 0 : r3(t);
+    }
+    if (final) { if (A.playhead < A.beginPos() || A.playhead > A.endTime()) A.playhead = A.beginPos(); rebuild(); A.onFrame(A.playhead); }
+    else { updateTrimUI(); W.draw(); }
+  }
+  // First / last place where the song gets louder than thr (dB), from the stored peaks.
+  function detectTrim(thrDb) {
+    var P = A.song.peaks, lim = Math.pow(10, thrDb / 20), first = -1, last = -1, i;
+    for (i = 0; i < P.nb; i++) if (Math.max(P.maxs[i], -P.mins[i]) > lim) { first = i; break; }
+    for (i = P.nb - 1; i >= 0; i--) if (Math.max(P.maxs[i], -P.mins[i]) > lim) { last = i; break; }
+    if (first < 0) return null;
+    var d = A.song.duration;
+    return { start: Math.max(0, first * P.bin / P.sr - 0.03), end: Math.min(d, (last + 1) * P.bin / P.sr + 0.15) };
+  }
+
   // ---------- timeline rebuild ----------
   function rebuild() {
     S.tl = TL.compute(S.project, A.song ? A.song.duration : 0);
@@ -67,6 +106,7 @@
     renderChips();
     updateCueInfo();
     updateReadouts();
+    updateTrimUI();
     W.refresh();
     saveLocal();
   }
@@ -231,7 +271,7 @@
       S.songRef = songRef();
       requestSpeed(S.project.speed || 1);
       rebuild();
-      A.playhead = -S.tl.lead;
+      A.playhead = A.beginPos();
       A.onFrame(A.playhead);
       W.fit();
       updateSongInfo(cmp);
@@ -586,7 +626,7 @@
     var ready = syncSettingsUI();
     rebuild();
     renderEditor();
-    A.playhead = -S.tl.lead;
+    A.playhead = A.beginPos();
     A.onFrame(A.playhead);
     W.fit();
     updateSongInfo(IO.compareSong(S.songRef, A.song));
@@ -627,7 +667,7 @@
       syncSettingsUI();
       rebuild();
       renderEditor();
-      A.playhead = -S.tl.lead;
+      A.playhead = A.beginPos();
       A.onFrame(A.playhead);
       W.fit();
       updateSongInfo(IO.compareSong(S.songRef, A.song));
@@ -669,6 +709,21 @@
     $('projFile').addEventListener('change', function () { if (this.files[0]) onProjectFile(this.files[0]); this.value = ''; });
     $('btnSaveProj').addEventListener('click', function () { IO.saveProject(); setMsg($('embedSong').checked ? 'Project saved with the song included.' : 'Project saved without the song. Keep it next to the song file.', 'ok'); });
 
+    W.onTrim = setTrim;
+    $('trimStart').addEventListener('change', function () { setTrim('start', this.value, true); });
+    $('trimEnd').addEventListener('change', function () { setTrim('end', this.value, true); });
+    $('trimStartSet').addEventListener('click', function () { setTrim('start', A.playing ? A.currentPos() : A.playhead, true); });
+    $('trimEndSet').addEventListener('click', function () { setTrim('end', A.playing ? A.currentPos() : A.playhead, true); });
+    $('trimReset').addEventListener('click', function () { setTrim('start', 0, true); setTrim('end', A.song ? A.song.duration : 0, true); });
+    $('trimAuto').addEventListener('click', function () {
+      if (!A.song) return;
+      var r = detectTrim(+$('trimThr').value);
+      if (!r) { setMsg('The whole song is quieter than ' + $('trimThr').value + ' dB, so nothing was trimmed.', 'err'); return; }
+      setTrim('start', r.start, true); setTrim('end', r.end, true);
+      var msg = 'Trimmed to ' + fmtTime(A.trimStart()) + ' – ' + fmtTime(A.trimEnd()) + '.';
+      if (S.tl.starts.length && A.trimStart() > S.tl.starts[0] + 1e-6) msg += ' The first section starts before that, so its early clicks are skipped.';
+      setMsg(msg, 'ok');
+    });
     $('btnExport').addEventListener('click', function () {
       var btn = this;
       A.pause();
@@ -1101,7 +1156,7 @@
   syncSettingsUI();
   renderEditor();
   rebuild();
-  A.playhead = -S.tl.lead;
+  A.playhead = A.beginPos();
   A.onState();
   updateSongInfo(null);
   W.fit();

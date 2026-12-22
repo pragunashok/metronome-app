@@ -56,7 +56,8 @@
     keep(); cur = -1; dirty = false; render(); schedulePreload();
   };
   APP.onChange(function () {
-    if (quiet || cur < 0 || dirty) return;
+    if (quiet || cur < 0) return;
+    if (dirty) { if (lengthOf(items[cur], cur) !== curLen) render(); return; }   // e.g. the song was trimmed: lengths and total change
     dirty = true; modified = true; render();
   });
 
@@ -313,19 +314,37 @@
   }
 
   // ---------- list ----------
+  // Playing length of a setlist entry in seconds (the trimmed length when the song is trimmed); 0 when it has no song.
+  function lengthOf(it, i) {
+    var d = it.songRef && it.songRef.duration, p = i === cur ? CT.state.project : it.project;
+    if (!d) return 0;
+    var a = +p.trimStart > 0 ? Math.min(+p.trimStart, d) : 0, b = +p.trimEnd > 0 && +p.trimEnd < d ? +p.trimEnd : d;
+    return Math.max(0, b - a);
+  }
+  var curLen = 0;
+  function fmtLong(s) {
+    s = Math.round(s);
+    var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+    return (h ? h + ':' + (m < 10 ? '0' : '') + m : m) + ':' + (sec < 10 ? '0' : '') + sec;
+  }
+
   function render() {
     var ol = $('slList');
     ol.innerHTML = '';
     $('slCount').textContent = items.length ? '(' + items.length + ')' : '';
     $('slEmpty').hidden = items.length > 0;
+    curLen = cur >= 0 && items[cur] ? lengthOf(items[cur], cur) : 0;
+    var total = 0, noSong = 0;
+    items.forEach(function (it, i) { var l = lengthOf(it, i); total += l; if (!l) noSong++; });
+    $('slTotal').textContent = items.length ? 'Total ' + fmtLong(total) + (noSong ? ' (' + noSong + ' without a song not counted)' : '') : '';
     items.forEach(function (it, i) {
       var li = document.createElement('li');
       li.className = 'slitem' + (i === cur ? ' cur' : '') + (it.id === loadingId ? ' loading' : '');
       li.dataset.id = it.id;
       li.draggable = true;
       var sub = [];
-      var dur = it.songRef && it.songRef.duration;
-      if (dur) sub.push(APP.fmtTime(dur).replace(/\.\d+$/, ''));
+      var dur = lengthOf(it, i);
+      if (dur) sub.push(fmtLong(dur));
       var secs = it.project.sections;
       sub.push(round2(secs[0].bpm) + ' BPM' + (secs.length > 1 ? ' +' + (secs.length - 1) : ''));
       if (!it.songFile) sub.push('no audio');
@@ -428,7 +447,18 @@
     $('slZip').addEventListener('change', function () { if (this.files[0]) SL.importZip(this.files[0]); this.value = ''; });
     $('slPrev').addEventListener('click', function () { SL.prev(); });
     $('slNext').addEventListener('click', function () { SL.next(); });
-    $('slToggle').addEventListener('click', function () { $('slPanel').classList.toggle('open'); });
+    var HIDE_KEY = 'clicktrack-setlist-hidden';
+    function setHidden(h) {
+      document.body.classList.toggle('slhidden', h);
+      try { root.localStorage.setItem(HIDE_KEY, h ? '1' : '0'); } catch (e) { /* ignore */ }
+      root.requestAnimationFrame(function () { if (W().refresh) W().refresh(); });
+    }
+    try { if (root.localStorage.getItem(HIDE_KEY) === '1') document.body.classList.add('slhidden'); } catch (e) { /* ignore */ }
+    $('slCollapse').addEventListener('click', function () { setHidden(true); });
+    $('slToggle').addEventListener('click', function () {
+      if (root.matchMedia && root.matchMedia(WIDE).matches) setHidden(false);     // wide screen: the panel sits in the margin
+      else $('slPanel').classList.toggle('open');                                  // narrow screen: it slides in as a drawer
+    });
     $('slClose').addEventListener('click', function () { $('slPanel').classList.remove('open'); });
     Array.prototype.forEach.call(document.querySelectorAll('input[name=slMode]'), function (r) {
       r.checked = r.value === mode;

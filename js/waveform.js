@@ -50,10 +50,31 @@
     root.addEventListener('resize', function () { W.refresh(); });
     if (root.ResizeObserver) new ResizeObserver(function () { W.refresh(); }).observe(scroll);
 
+    // the two trim markers can be dragged; anything else moves the playhead
+    function timeAt(e) { var r = canvas.getBoundingClientRect(); return W.origin() + (scroll.scrollLeft + (e.clientX - r.left)) / W.pps; }
+    function handleAt(e) {
+      var A = CT.audio;
+      if (!A || !A.song || !W.onTrim) return null;
+      var r = canvas.getBoundingClientRect(), x = e.clientX - r.left, best = null, bd = 7;
+      [['start', A.trimStart()], ['end', A.trimEnd()]].forEach(function (h) {
+        var hx = (h[1] - W.origin()) * W.pps - scroll.scrollLeft;
+        if (h[0] === 'start' && h[1] <= 0) return;
+        var d = Math.abs(x - hx); if (d <= bd) { bd = d; best = h[0]; }
+      });
+      return best;
+    }
+    var dragging = null;
+    canvas.addEventListener('mousemove', function (e) { if (!dragging) canvas.style.cursor = handleAt(e) ? 'ew-resize' : ''; });
     canvas.addEventListener('mousedown', function (e) {
-      var r = canvas.getBoundingClientRect();
-      var t = W.origin() + (scroll.scrollLeft + (e.clientX - r.left)) / W.pps;
-      if (W.onSeek) W.onSeek(t);
+      var h = handleAt(e);
+      if (h) {
+        dragging = h; e.preventDefault();
+        var move = function (ev) { W.onTrim(h, timeAt(ev), false); };
+        var up = function (ev) { root.removeEventListener('mousemove', move); root.removeEventListener('mouseup', up); dragging = null; W.onTrim(h, timeAt(ev), true); };
+        root.addEventListener('mousemove', move); root.addEventListener('mouseup', up);
+        return;
+      }
+      if (W.onSeek) W.onSeek(timeAt(e));
     });
     scroll.addEventListener('wheel', function (e) {
       if (!e.ctrlKey) return;
@@ -260,6 +281,25 @@
       g.fillStyle = '#d7fffb'; g.fillText(ctxt, cx + 5, mh - 10);
     }
     g.setLineDash([]);
+
+    // trimmed-away parts (dimmed) and the two trim markers
+    if (A.song) {
+      var T0 = A.trimStart(), T1 = A.trimEnd(), bp = A.beginPos();
+      g.fillStyle = 'rgba(8,9,12,0.62)';
+      if (T0 > 0) { var sx0 = X(Math.max(0, bp)), sx1 = X(T0); if (sx1 > 0 && sx0 < w) g.fillRect(Math.max(0, sx0), RULER, Math.min(w, sx1) - Math.max(0, sx0), h - RULER); }
+      if (T1 < A.song.duration - 1e-6) { var ex0 = X(T1), ex1 = X(Math.max(A.song.duration, tl.lastTime + 1)); if (ex1 > 0 && ex0 < w) g.fillRect(Math.max(0, ex0), RULER, w - Math.max(0, ex0), h - RULER); }
+      g.font = '11px system-ui, sans-serif'; g.textBaseline = 'middle';
+      [['start', T0, T0 > 0], ['end', T1, T1 < A.song.duration - 1e-6]].forEach(function (m) {
+        if (!m[2]) return;
+        var mx = Math.round(X(m[1]));
+        if (mx < -80 || mx > w + 80) return;
+        g.fillStyle = '#ff9f43'; g.fillRect(mx - 1, RULER, 3, h - RULER);
+        var lab = m[0] === 'start' ? 'trim start ▸' : '◂ trim end';
+        var lw2 = g.measureText(lab).width + 10, lx2 = m[0] === 'start' ? mx + 3 : mx - 3 - lw2;
+        g.fillStyle = '#ff9f43'; g.fillRect(lx2, mh - 36, lw2, 15);
+        g.fillStyle = '#1a1206'; g.textAlign = 'left'; g.fillText(lab, lx2 + 5, mh - 28);
+      });
+    }
 
     // playhead
     var pos = A.playing ? A.currentPos() : A.playhead;
