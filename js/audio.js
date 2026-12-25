@@ -270,6 +270,35 @@
     return A.voicesReady;
   };
 
+  // Song announcements ("Next up: <name>"): the clips come from js/announce-voices.js and play on the voice cue bus, so they
+  // follow the voice cue volume, pan and mute (and so the IEM routing). They are decoded the first time they are needed.
+  var annBuf = {}, annReady = null;
+  function decodeSet(set, prefix) {
+    return Promise.all(Object.keys(set || {}).map(function (k) {
+      return new Promise(function (res) {
+        A.ctx.decodeAudioData(b64ToBuf(set[k].data), function (b) { annBuf[prefix + k] = b; res(); }, function () { res(); });
+      });
+    }));
+  }
+  A.loadAnnounce = function () {
+    A.ensure();
+    if (!annReady) annReady = Promise.all([decodeSet(CT.announcePrefix, 'p:'), decodeSet(CT.nameClips, 'n:')]);
+    return annReady;
+  };
+  A.hasNameClip = function (key) { return !!(key && (CT.nameClips || {})[key]); };
+  // Speaks prefix then name; resolves with the total length in seconds.
+  A.announce = function (prefixKey, nameKey) {
+    return A.loadAnnounce().then(function () {
+      var p = annBuf['p:' + prefixKey], n = annBuf['n:' + nameKey];
+      if (!p || !n) return 0;
+      var t = A.ctx.currentTime + 0.08, gap = 0.12;
+      [p, n].forEach(function (b) {
+        var s = A.ctx.createBufferSource(); s.buffer = b; s.connect(voiceGain); s.start(t); t += b.duration + gap;
+      });
+      return p.duration + n.duration + gap;
+    });
+  };
+
   A.voiceDur = function (key) { var c = (CT.voiceClips || {})[key]; return c ? c.dur : undefined; };
   A.voiceKnown = function (key) { return A.voiceDur(key) !== undefined; };
 

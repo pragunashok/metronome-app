@@ -139,11 +139,51 @@
   SL.next = function () { return load(cur + 1); };
   SL.prev = function () { return load(cur - 1); };
 
+  // ---------- announcing songs ----------
+  var ANN_KEY = 'clicktrack-setlist-announce', announceOn = true;
+  try { announceOn = root.localStorage.getItem(ANN_KEY) !== '0'; } catch (e) { /* ignore */ }
+  function normName(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  function nameKeyOf(it) {
+    var k = normName(it.spoken || it.title), clips = CT.nameClips || {};
+    if (clips[k]) return k;
+    var a = (CT.nameAlias || {})[k];
+    return a && clips[a] ? a : null;
+  }
+  // Speaks "<prefix>: <song name>" for item i. prefix: 'upfirst' | 'nextup' | 'lastsong'. Without a clip for the name, the browser's own voice is used.
+  function announceItem(i, prefix) {
+    var it = items[i];
+    if (!it) return Promise.resolve(0);
+    var key = nameKeyOf(it);
+    if (key) return A.announce(prefix, key).catch(function () { return 0; });
+    var ss = root.speechSynthesis;
+    if (ss && root.SpeechSynthesisUtterance) {
+      ss.cancel();
+      ss.speak(new root.SpeechSynthesisUtterance((prefix === 'upfirst' ? 'Up first: ' : prefix === 'lastsong' ? 'Last song: ' : 'Next up: ') + (it.spoken || it.title)));
+      status('No recorded clip for "' + (it.spoken || it.title) + '": spoke it with the browser voice.', 'warn');
+    }
+    return Promise.resolve(0);
+  }
+  function prefixFor(i) { return i === 0 ? 'upfirst' : (i === items.length - 1 && items.length > 1 ? 'lastsong' : 'nextup'); }
+  // Speaks whichever song is coming up: the loaded one when nothing has been played yet, otherwise the next one.
+  function announceUpcoming() {
+    if (!items.length) return Promise.resolve(0);
+    var atStart = cur >= 0 && !A.playing && A.currentPos() <= A.beginPos() + 0.05;
+    var i = cur < 0 ? 0 : atStart ? cur : cur + 1;
+    if (i >= items.length) { status('That was the last song.'); return Promise.resolve(0); }
+    return announceItem(i, prefixFor(i));
+  }
+  SL.announce = announceUpcoming;
+
   // The song reached its end by itself.
   A.onEnd = function () {
-    if (cur < 0 || mode === 'none') return;
+    if (cur < 0) return;
     if (cur + 1 >= items.length) { status('End of the setlist.'); return; }
-    load(cur + 1, { play: mode === 'play', auto: true });
+    var nxt = cur + 1;
+    if (mode === 'none') { if (announceOn) announceItem(nxt, prefixFor(nxt)); return; }
+    var p = load(nxt, { play: mode === 'play', auto: true });
+    // when the next song is set to start by itself, an announcement would talk over it; only "switch and wait" announces
+    if (announceOn && mode === 'next') { announceItem(nxt, prefixFor(nxt)); }
+    return p;
   };
 
   // ---------- adding, removing, reordering ----------
@@ -206,7 +246,7 @@
     var name = $('slName').value.trim();
     var man = { app: SETLIST_ID, version: 1, name: name, mode: mode, items: [] }, files = [], total = 0;
     items.forEach(function (it, i) {
-      var dir = pad(i + 1) + ' - ' + cleanFileName(it.title), m = { title: it.title, dir: dir };
+      var dir = pad(i + 1) + ' - ' + cleanFileName(it.title), m = { title: it.title, dir: dir }; if (it.spoken) m.spoken = it.spoken;
       files.push({ name: dir + '/project.json', data: JSON.stringify(IO.projectData(it.project, it.songRef), null, 1) });
       if (it.songFile) { m.song = dir + '/' + cleanFileName(it.songFile.name); files.push({ name: m.song, data: it.songFile }); total += it.songFile.size; }
       m.tracks = it.trackFiles.map(function (f, j) {
@@ -265,6 +305,7 @@
             return Promise.all(jobs).then(function () {
               var it = entryFrom(r, m.title);
               if (m.title) it.title = String(m.title);
+              if (m.spoken) it.spoken = String(m.spoken);
               out.push(it);
             });
           });
@@ -436,6 +477,7 @@
     $('slPanel').classList.remove('open');
     if (!perf && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen();
     root.requestAnimationFrame(function () { fitPerf(); W().fit(); });
+    if (perf && announceOn && cur === 0 && !A.playing && A.currentPos() <= A.beginPos() + 0.05) announceItem(0, 'upfirst');
   };
 
   // ---------- wiring ----------
@@ -470,6 +512,23 @@
         try { root.localStorage.setItem(MODE_KEY, mode); } catch (e) { /* ignore */ }
       });
     });
+    $('slAnnounce').checked = announceOn;
+    $('slAnnounce').addEventListener('change', function () {
+      announceOn = this.checked;
+      try { root.localStorage.setItem(ANN_KEY, announceOn ? '1' : '0'); } catch (e) { /* ignore */ }
+    });
+    $('slAnnNow').addEventListener('click', function () { announceUpcoming(); });
+    $('perfAnn').addEventListener('click', function () { announceUpcoming(); });
+    $('slSpoken').addEventListener('click', function () {
+      var it = items[cur];
+      if (!it) { APP.setMsg('Load a song from the setlist first.', 'err'); return; }
+      var v = root.prompt('How should "' + it.title + '" be spoken? Use a phonetic spelling if needed. Leave empty to use the title.', it.spoken || it.title);
+      if (v === null) return;
+      v = v.trim(); it.spoken = v && v !== it.title ? v : '';
+      modified = true; render();
+      if (nameKeyOf(it)) announceItem(cur, 'nextup');
+      else status('"' + (it.spoken || it.title) + '" has no recorded clip yet, so the browser voice will be used until one is generated.', 'warn');
+    });
     $('slPerf').addEventListener('click', function () { SL.setPerf(true); });
     $('perfExit').addEventListener('click', function () { SL.setPerf(false); });
     $('perfPrev').addEventListener('click', function () { SL.prev(); });
@@ -486,6 +545,7 @@
       if (/INPUT|SELECT|TEXTAREA/.test(tag) || e.ctrlKey || e.altKey || e.metaKey) return;
       if (e.code === 'PageDown' || e.code === 'KeyN') { e.preventDefault(); SL.next(); }
       else if (e.code === 'PageUp' || e.code === 'KeyP') { e.preventDefault(); SL.prev(); }
+      else if (e.code === 'KeyA') { e.preventDefault(); announceUpcoming(); }
       else if (e.code === 'Escape') { e.preventDefault(); SL.setPerf(false); }
     });
     // the setlist only lives in this page until it is saved, so protect unsaved changes from a stray reload or closed tab

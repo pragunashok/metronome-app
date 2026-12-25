@@ -58,6 +58,8 @@
         <label class="inline"><input type="radio" name="slMode" value="none"> Do nothing</label>
         <label class="inline"><input type="radio" name="slMode" value="next"> Switch to the next song and wait</label>
         <label class="inline"><input type="radio" name="slMode" value="play"> Switch to the next song and play it</label>
+        <label class="inline slann"><input type="checkbox" id="slAnnounce"> Announce the next song when a song ends</label>
+        <div class="row tight"><button id="slAnnNow" title="Speaks the song that is coming up (key A in performance mode)">Announce now</button><button id="slSpoken" title="Change how the current song's name is spoken">Spoken name&hellip;</button></div>
       </div>
     </div>
     <ol id="slList" class="sllist"></ol>
@@ -99,6 +101,7 @@
       <button id="perfPrev" title="Previous song (Page Up)">&#9198;</button>
       <div class="perftext"><div id="perfTitle"></div><div id="perfSub"></div></div>
       <button id="perfNext" title="Next song (Page Down)">&#9197;</button>
+      <button id="perfAnn" title="Announce the upcoming song (A)">&#128226;</button>
       <button id="perfFull" title="Full screen on / off">&#9974; Full screen</button>
       <button id="perfExit" title="Leave performance mode (Esc)">Exit</button>
     </div>
@@ -388,6 +391,7 @@
 <script src="js/vendor/lame.min.js"></script>
 <script src="js/timeline.js"></script>
 <script src="js/voices.js"></script>
+<script src="js/announce-voices.js"></script>
 <script src="js/clicksynth.js"></script>
 <script src="js/stretch.js"></script>
 <script src="js/tempo.js"></script>
