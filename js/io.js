@@ -45,7 +45,8 @@
   function settingsOf(p) {
     return { countInBars: p.countInBars, trimStart: p.trimStart || 0, trimEnd: p.trimEnd || 0, clickVolume: p.clickVolume, songVolume: p.songVolume, voiceVolume: p.voiceVolume, speed: p.speed || 1, pitch: p.pitch || 0, clickPan: p.clickPan, songPan: p.songPan, voicePan: p.voicePan };
   }
-  function trackSettingsOf(ts) { return { name: ts.name, offsetSec: ts.offsetSec, pitch: ts.pitch, volume: ts.volume, mute: ts.mute, pan: ts.pan }; }
+  function skipsOf(p) { return (p.skips || []).map(function (k) { return { id: k.id, from: k.from, to: k.to, fade: k.fade, tracks: (k.tracks || []).slice() }; }); }
+  function trackSettingsOf(ts) { return { id: ts.id, name: ts.name, offsetSec: ts.offsetSec, pitch: ts.pitch, volume: ts.volume, mute: ts.mute, pan: ts.pan }; }
   function cuesOf(p) { return (p.cues || []).map(function (c) { return { bar: c.bar, label: c.label, lead: c.lead, style: c.style, custom: c.custom || undefined }; }); }
   function sectionsOf(p) {
     return p.sections.map(function (s) { return { bars: s.bars, toEnd: s.toEnd, bpm: s.bpm, num: s.num, den: s.den, offsetSec: s.offsetSec, pattern: s.pattern }; });
@@ -69,13 +70,14 @@
         return o;
       }),
       cues: cuesOf(p),
+      skips: skipsOf(p),
       sections: sectionsOf(p)
     };
   };
 
   // The project as a plain description without any audio (used for setlist files, where the audio travels as separate files).
   IO.projectData = function (p, songRef) {
-    return { app: APP_ID, version: 1, song: songRef || null, settings: settingsOf(p), tracks: (p.tracks || []).map(trackSettingsOf), cues: cuesOf(p), sections: sectionsOf(p) };
+    return { app: APP_ID, version: 1, song: songRef || null, settings: settingsOf(p), tracks: (p.tracks || []).map(trackSettingsOf), cues: cuesOf(p), skips: skipsOf(p), sections: sectionsOf(p) };
   };
 
   IO.parseProject = function (text) {
@@ -136,10 +138,24 @@
 
   // Renders everything as set in the project (volumes, pans, offsets, pitches) into a left and a right sample array.
   // Pan: 0 keeps a source's stereo image; towards -1 / +1 its two channels are averaged onto that side.
-  function mixInto(oL, oR, at, srcL, srcR, pan, vol, n) {
+  // fin / fout (samples, optional): equal-power fade in at the start and out at the end of the n source samples.
+  function mixInto(oL, oR, at, srcL, srcR, pan, vol, n, fin, fout) {
     var w = Math.abs(pan), i;
     var from = at < 0 ? -at : 0;
+    var nAll = n;
     n = Math.min(n, oL.length - at);
+    if (fin || fout) {
+      var wl = pan < 0 ? 1 - w / 2 : 1 - w, wr = pan < 0 ? w / 2 : w / 2, dl = pan < 0 ? 1 - w : 1 - w / 2;
+      for (i = from; i < n; i++) {
+        var gv = vol;
+        if (fin && i < fin) gv *= Math.sin(i / fin * Math.PI / 2);
+        if (fout && i >= nAll - fout) gv *= Math.cos((i - (nAll - fout)) / fout * Math.PI / 2);
+        var ls = srcL[i] * gv, rs = srcR[i] * gv;
+        if (pan < 0) { oL[at + i] += wl * ls + wr * rs; oR[at + i] += dl * rs; }
+        else { oL[at + i] += wl * ls; oR[at + i] += dl * rs + wr * ls; }
+      }
+      return;
+    }
     if (pan < 0) {
       var a = 1 - w / 2, b = w / 2, d = 1 - w;
       for (i = from; i < n; i++) { var l = srcL[i] * vol, r = srcR[i] * vol; oL[at + i] += a * l + b * r; oR[at + i] += d * r; }
@@ -154,7 +170,8 @@
     var rate = A.speed || 1;                       // everything is rendered in real (sped-up/slowed) time
     var lead = tl.lead / rate;
     var song = A.song;
-    var totalSec = song ? lead + song.duration / rate : lead + (tl.lastTime + 1) / rate;
+    var hasCuts = !!(tl.cuts && tl.cuts.length), Ef = function (t) { return hasCuts ? CT.tl.edited(tl, t) : t; };
+    var totalSec = song ? lead + Ef(song.duration) / rate : lead + Ef(tl.lastTime + 1) / rate;
     var N = Math.ceil(totalSec * sr);
     var left = new Float32Array(N), right = new Float32Array(N);
     var clickMono = new Float32Array(N);
@@ -165,15 +182,15 @@
       ev = tl.events[i];
       if (!ev.kinds.length || !A.inTrim(ev, tl)) continue;
       var smp = CT.synth.get(ev.kinds, CT.tl.clickDur(tl, ev, rate), sr);
-      var start = Math.round((ev.time / rate + lead) * sr);
+      var start = Math.round((Ef(ev.time) / rate + lead) * sr);
       n = Math.min(smp.length, N - start);
       for (var k = 0; k < n; k++) clickMono[start + k] += smp[k];
     }
     var voice = new Float32Array(N);
-    CT.tl.voiceEvents(tl, p, rate, A.voiceDur).forEach(function (ve) {
+    A.prepVoice(CT.tl.voiceEvents(tl, p, rate, A.voiceDur), tl).forEach(function (ve) {
       var vb = A.voiceBuffers[ve.key];
-      if (!vb || !A.inTrim(ve, tl)) return;
-      var vd = vb.getChannelData(0), vs = Math.round((ve.time / rate + lead) * sr);
+      if (!vb) return;
+      var vd = vb.getChannelData(0), vs = Math.round(((ve.et !== undefined ? ve.et : Ef(ve.time)) / rate + lead) * sr);
       var vn = Math.min(vd.length, N - vs);
       for (var q2 = 0; q2 < vn; q2++) voice[vs + q2] += vd[q2];
     });
@@ -187,8 +204,18 @@
       var buf = A.activeBuffer();
       if (!buf) throw new Error('The song has not been prepared for this speed yet.');
       var sc = stereoOf(buf);
-      var s0 = T0 > 0 ? Math.round(T0 / rate * sr) : 0, s1 = trimEnd ? Math.min(buf.length, Math.round(T1 / rate * sr)) : buf.length;
-      if (s1 > s0) mixInto(left, right, Math.round(lead * sr) + s0, sc[0].subarray(s0, s1), sc[1].subarray(s0, s1), p.songPan, p.songVolume, s1 - s0);
+      if (hasCuts) {
+        A.pieces(function () { return true; }).forEach(function (pc) {
+          var i0 = Math.round((pc.a - pc.pre) / rate * sr), dst = Math.round(((pc.e0 - pc.pre) / rate + lead) * sr);
+          var n = Math.min(buf.length - i0, Math.round((pc.e1 - pc.e0 + pc.pre) / rate * sr));
+          if (i0 < 0) { dst -= i0; n += i0; i0 = 0; }
+          if (n > 0) mixInto(left, right, dst, sc[0].subarray(i0, i0 + n), sc[1].subarray(i0, i0 + n), p.songPan, p.songVolume, n,
+                             Math.round(pc.inLen / rate * sr), Math.round(pc.outLen / rate * sr));
+        });
+      } else {
+        var s0 = T0 > 0 ? Math.round(T0 / rate * sr) : 0, s1 = trimEnd ? Math.min(buf.length, Math.round(T1 / rate * sr)) : buf.length;
+        if (s1 > s0) mixInto(left, right, Math.round(lead * sr) + s0, sc[0].subarray(s0, s1), sc[1].subarray(s0, s1), p.songPan, p.songVolume, s1 - s0);
+      }
     }
     (p.tracks || []).forEach(function (ts, i) {
       var t = A.tracks[i];
@@ -197,6 +224,19 @@
       if (!tb) throw new Error('Track ' + (i + 1) + ' has not been prepared for this speed and pitch yet.');
       var tc = stereoOf(tb);
       var off = ts.offsetSec || 0;
+      if (hasCuts) {
+        var follow = function (c) { return c.tracks.indexOf(ts.id) >= 0; };
+        A.pieces(follow).forEach(function (pc) {
+          var sh = 0;
+          tl.cuts.forEach(function (c) { if (!follow(c) && c.e <= pc.a + 1e-9) sh += c.e - c.s; });
+          var ci0 = Math.round((pc.a - pc.pre - off - sh) / rate * sr), dst = Math.round(((pc.e0 - pc.pre) / rate + lead) * sr);
+          var n = Math.min(tb.length - ci0, Math.round((pc.e1 - pc.e0 + pc.pre) / rate * sr));
+          if (ci0 < 0) { dst -= ci0; n += ci0; ci0 = 0; }
+          if (n > 0) mixInto(left, right, dst, tc[0].subarray(ci0, ci0 + n), tc[1].subarray(ci0, ci0 + n), ts.pan, ts.volume, n,
+                             Math.round(pc.inLen / rate * sr), Math.round(pc.outLen / rate * sr));
+        });
+        return;
+      }
       var i0 = T0 > 0 ? Math.max(0, Math.round((T0 - off) / rate * sr)) : 0;
       var i1 = trimEnd ? Math.min(tb.length, Math.round((T1 - off) / rate * sr)) : tb.length;
       if (i1 > i0) mixInto(left, right, Math.round((off / rate + lead) * sr) + i0, tc[0].subarray(i0, i1), tc[1].subarray(i0, i1), ts.pan, ts.volume, i1 - i0);
@@ -208,12 +248,12 @@
     }
     // cut to the trim: everything shares one time axis, so cutting the mixed result keeps clicks and tracks locked together
     var c0 = 0, c1 = N;
-    if (T0 > 0) c0 = Math.min(N, Math.max(0, Math.round((A.beginPos() + tl.lead) / rate * sr)));
-    if (trimEnd) c1 = Math.max(c0, Math.min(N, Math.round((T1 + tl.lead) / rate * sr)));
+    if (T0 > 0 || hasCuts) c0 = Math.min(N, Math.max(0, Math.round((Ef(A.beginPos()) + tl.lead) / rate * sr)));
+    if (trimEnd || (hasCuts && song)) c1 = Math.max(c0, Math.min(N, Math.round((Ef(T1) + tl.lead) / rate * sr)));
     if (c0 > 0 || c1 < N) {
       left = left.subarray(c0, c1); right = right.subarray(c0, c1);
       var F = Math.min(Math.round(0.008 * sr), left.length >> 1);
-      if (c0 > 0 && A.beginPos() >= T0 - 1e-9) for (i = 0; i < F; i++) { left[i] *= i / F; right[i] *= i / F; }
+      if (c0 > 0 && T0 > 0 && A.beginPos() >= T0 - 1e-9) for (i = 0; i < F; i++) { left[i] *= i / F; right[i] *= i / F; }
       if (c1 < N) for (i = 0; i < F; i++) { var q = left.length - 1 - i; left[q] *= i / F; right[q] *= i / F; }
     }
     return { left: left, right: right, sr: sr, seconds: left.length / sr };

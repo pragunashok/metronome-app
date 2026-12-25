@@ -282,6 +282,30 @@
     }
     g.setLineDash([]);
 
+    // skipped parts: dimmed and hatched
+    (tl.cuts || []).forEach(function (c) {
+      var x0 = X(c.s), x1 = X(c.e);
+      if (x1 < 0 || x0 > w) return;
+      var cx0 = Math.max(0, x0), cx1 = Math.min(w, x1);
+      // the main waveform is always dimmed; a backing lane only when that track skips this part too
+      var regions = [[RULER, mh - RULER]];
+      for (var rl = 0; rl < nLanes; rl++) {
+        var rid = S.project.tracks[rl] && S.project.tracks[rl].id;
+        if (c.tracks.indexOf(rid) >= 0) regions.push([mh + rl * LANE_H, LANE_H]);
+      }
+      g.fillStyle = 'rgba(8,9,12,0.72)';
+      regions.forEach(function (rg) { g.fillRect(cx0, rg[0], cx1 - cx0, rg[1]); });
+      g.save(); g.beginPath(); regions.forEach(function (rg) { g.rect(cx0, rg[0], cx1 - cx0, rg[1]); }); g.clip();
+      g.strokeStyle = 'rgba(235,87,87,0.30)'; g.lineWidth = 1; g.beginPath();
+      for (var hx = Math.floor(cx0 / 12) * 12 - h; hx < cx1 + 12; hx += 12) { g.moveTo(hx, h); g.lineTo(hx + h, 0); }
+      g.stroke(); g.restore();
+      g.fillStyle = '#eb5757'; regions.forEach(function (rg) { g.fillRect(Math.round(x0) - 1, rg[0], 2, rg[1]); g.fillRect(Math.round(x1) - 1, rg[0], 2, rg[1]); });
+      if (x1 - x0 > 60) {
+        g.font = '11px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#ffb3b3';
+        g.fillText('skipped', (cx0 + cx1) / 2, mh - 20);
+      }
+    });
+
     // trimmed-away parts (dimmed) and the two trim markers
     if (A.song) {
       var T0 = A.trimStart(), T1 = A.trimEnd(), bp = A.beginPos();

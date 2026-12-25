@@ -242,6 +242,25 @@
     </div>
   </section>
 
+  <!-- Skips -->
+  <section class="panel" id="skipPanel">
+    <div class="row between">
+      <div class="row tight">
+        <button id="skipToggle" class="iconbtn" aria-expanded="true" title="Collapse the Skips panel">&#9662;</button>
+        <h2>Skips</h2>
+        <span class="hint" id="skipCount" style="margin:0"></span>
+      </div>
+      <div class="row tight ctools">
+        <button id="skipAdd" title="Adds a skip that starts at the bar nearest to the playhead">+ Add skip</button>
+      </div>
+    </div>
+    <div class="cbody" id="skipBody">
+      <div id="skipList"></div>
+      <div class="hint" id="skipEmpty">No skips. A skip leaves out part of the song: playback, the click, the voice cues and the MP3 export all jump from the start of the first bar to the start of the second. Bars can be whole, half (.5) or quarter (.25).</div>
+      <div class="hint" id="skipHint" hidden>Each skip plays from the start of the first bar up to the start of the second bar, so "from 33 to 49" removes bars 33 to 48. Backing tracks that were loaded when a skip was made skip it too; tracks added later play straight through (tick "follows skips" on a track to change that). Cues in a skipped part are dropped. A skip that is not a whole number of bars leaves the beat uneven at the join.</div>
+    </div>
+  </section>
+
   <!-- Section editor -->
   <section class="panel" id="editor">
     <div class="row between">

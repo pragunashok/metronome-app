@@ -32,7 +32,9 @@
   var bufCache = {};
   var t0 = 0, p0 = 0;             // context time / song time at the start of the current run
   var loopRange = null;           // { start, end } while looping
-  var passBase = 0, passStartSong = 0, idx = 0;
+  var passBase = 0, passStartE = 0, idx = 0;      // passStartE: edited time (song time with the skipped parts removed) at passBase
+  var e0 = 0, loopE = null;                        // edited time at the start of the run; the loop range in edited time
+  var cutSig = '', songSrcs = [];
   var timer = null, raf = null;
   var LOOKAHEAD_MS = 25, AHEAD = 0.25;      // clicks are handed to the audio clock this far ahead, so a brief stall of the page does not drop one
 
@@ -125,8 +127,108 @@
     trackSrcs.forEach(dropSrc);
     trackSrcs = [];
   }
+  // ---- skips: parts of the song that are not played. All times in the project stay in song time; playback works in
+  // "edited" time (song time with the skipped parts removed). With no skips edited time is song time.
+  function cutsOf() { return (CT.state.tl && CT.state.tl.cuts) || []; }
+  A.E = function (o) { return CT.tl.edited(CT.state.tl, o); };
+  A.O = function (e) { return CT.tl.original(CT.state.tl, e); };
+  A.normPos = function (o) { var c = CT.tl.inCut(CT.state.tl, o); return c ? c.e : o; };
+  function cutSigOf() { return JSON.stringify(cutsOf().map(function (c) { return [c.s, c.e, c.fade, c.tracks.join(',')]; })); }
+  function evE(ev) { return ev.et !== undefined ? ev.et : A.E(ev.time); }
+  function lbE(list, e) { var lo = 0, hi = list.length; while (lo < hi) { var m = (lo + hi) >> 1; if (list[m]._e < e) lo = m + 1; else hi = m; } return lo; }
+  function setLoopE() { loopE = loopRange ? { start: A.E(loopRange.start), end: A.E(loopRange.end) } : null; }
+  var CURVE_N = 48, CURVE_IN = new Float32Array(CURVE_N), CURVE_OUT = new Float32Array(CURVE_N);
+  for (var ci = 0; ci < CURVE_N; ci++) { CURVE_IN[ci] = Math.sin(ci / (CURVE_N - 1) * Math.PI / 2); CURVE_OUT[ci] = Math.cos(ci / (CURVE_N - 1) * Math.PI / 2); }
+
+  // The stretches of the song that play, in order. follow(cut) says whether this audio skips that cut.
+  // Each piece: a..b song time, e0..e1 edited time, pre = how far the audio starts early (crossfade into the piece),
+  // inLen / outLen = fade lengths at its two ends (the fade-in runs from e0 - pre).
+  A.pieces = function (follow) {
+    var T0 = A.trimStart(), T1 = A.trimEnd(), cuts = cutsOf(), raw = [], a = T0, prevCut = null;
+    cuts.forEach(function (c) {
+      if (!follow(c) || c.e <= a || c.s >= T1) return;
+      if (c.s <= a) { a = c.e; prevCut = null; return; }
+      raw.push({ a: a, b: c.s, cutBefore: prevCut, cutAfter: c });
+      a = c.e; prevCut = c;
+    });
+    if (a < T1 - 1e-9) raw.push({ a: a, b: T1, cutBefore: prevCut, cutAfter: null });
+    var trimStart = T0 > 0, trimEnd = !!A.song && T1 < A.song.duration - 1e-6;
+    var pcs = raw.map(function (r) {
+      var cb = r.cutBefore;
+      return { a: r.a, b: r.b, e0: A.E(r.a), e1: A.E(r.b),
+               pre: cb ? Math.min(cb.fade, cb.e - cb.s, Math.max(0, r.a)) : 0, inLen: 0, outLen: 0 };
+    });
+    for (var i = pcs.length - 2; i >= 0; i--) {        // a crossfade has to fit inside the piece that fades out
+      var len = pcs[i].e1 - pcs[i].e0;
+      if (pcs[i + 1].pre > len) pcs[i + 1].pre = len;
+    }
+    pcs.forEach(function (pc, j) {
+      var len = pc.e1 - pc.e0;
+      pc.inLen = j > 0 || raw[j].cutBefore ? pc.pre : (trimStart ? Math.min(0.008, len) : 0);
+      pc.outLen = j + 1 < pcs.length ? pcs[j + 1].pre : (raw[j].cutAfter ? Math.min(raw[j].cutAfter.fade, len) : (trimEnd ? Math.min(0.008, len) : 0));
+    });
+    return pcs;
+  };
+
+  // Schedules the pieces of one audio buffer. contentOf(piece) = the buffer's own time (s, before stretching) at piece.a.
+  // Playback starts at edited time ep (context time startCtx); nothing may sound after endCtx (null = to the end).
+  function playPieces(buf, dest, pcs, contentOf, ep, startCtx, endCtx, list) {
+    var r = A.speed;
+    pcs.forEach(function (pc) {
+      var w0 = pc.e0 - pc.pre, w1 = pc.e1;
+      if (w1 <= ep + 1e-9) return;
+      var from = Math.max(w0, ep), atw = startCtx + (from - ep) / r, endAt = startCtx + (w1 - ep) / r, clipped = false;
+      if (endCtx !== null && endCtx !== undefined) {
+        if (atw >= endCtx - 1e-9) return;
+        if (endAt > endCtx) { endAt = endCtx; clipped = true; }
+      }
+      var c = contentOf(pc) + (from - pc.e0), at = atw, off;
+      if (c < 0) { at = atw - c / r; off = 0; } else off = c / r;
+      if (off >= buf.duration - 1e-4 || at >= endAt - 1e-6) return;
+      var s = A.ctx.createBufferSource(), g = A.ctx.createGain(), G = g.gain;
+      s.buffer = buf; s.connect(g); g.connect(dest); s._g = g;
+      var inEnd = w0 + pc.inLen;
+      if (pc.inLen > 0 && from <= w0 + 1e-9) { G.value = 0; G.setValueCurveAtTime(CURVE_IN, at, pc.inLen / r); }
+      else if (pc.inLen > 0 && from < inEnd - 1e-9) {
+        var g0 = Math.sin((from - w0) / pc.inLen * Math.PI / 2);
+        G.value = g0; G.setValueAtTime(g0, at); G.linearRampToValueAtTime(1, at + (inEnd - from) / r);
+      } else G.value = 1;
+      if (pc.outLen > 0 && !clipped) {
+        var os = w1 - pc.outLen;
+        if (from <= os + 1e-9) G.setValueCurveAtTime(CURVE_OUT, startCtx + (os - ep) / r, pc.outLen / r);
+        else if (from < w1) {
+          var g1 = Math.cos((from - os) / pc.outLen * Math.PI / 2);
+          G.setValueAtTime(g1, at); G.linearRampToValueAtTime(0, endAt);
+        }
+      }
+      s.start(at, off); s.stop(endAt);
+      list.push(s);
+      s.onended = function () { var k = list.indexOf(s); if (k >= 0) list.splice(k, 1); dropSrc(s); };
+    });
+  }
+  function startSongCut(p, startCtx, endCtx) {
+    var buf = A.activeBuffer();
+    if (!buf || !A.song) return;
+    playPieces(buf, songGain, A.pieces(function () { return true; }), function (pc) { return pc.a; }, A.E(p), startCtx, endCtx, songSrcs);
+  }
+
   // Starts every track for a pass: song position p is heard at context time startCtx; the pass ends at endCtx (or never).
   function startTracks(p, startCtx, endCtx) {
+    if (cutsOf().length) {
+      var ep = A.E(p);
+      A.tracks.forEach(function (t, i) {
+        var buf = A.trackBuffer(t);
+        if (!buf) return;
+        var ts = tsettings(i), id = ts.id, off = ts.offsetSec || 0, all = cutsOf();
+        var follow = function (c) { return c.tracks.indexOf(id) >= 0; };
+        playPieces(buf, t.gain, A.pieces(follow), function (pc) {
+          var sh = 0;
+          all.forEach(function (c) { if (!follow(c) && c.e <= pc.a + 1e-9) sh += c.e - c.s; });   // skips this track does not follow: it keeps playing through them
+          return pc.a - off - sh;
+        }, ep, startCtx, endCtx, trackSrcs);
+      });
+      return;
+    }
     var r = A.speed, T0 = A.trimStart(), T1 = A.trimEnd(), trimEnd = A.song && T1 < A.song.duration - 1e-6;
     A.tracks.forEach(function (t, i) {
       var buf = A.trackBuffer(t);
@@ -171,11 +273,31 @@
   A.voiceDur = function (key) { var c = (CT.voiceClips || {})[key]; return c ? c.dur : undefined; };
   A.voiceKnown = function (key) { return A.voiceDur(key) !== undefined; };
 
+  // Spoken cues and skips: a cue whose bar is skipped is dropped; a cue whose bar is played is spoken just before it in the shortened
+  // song (so its lead-in does not vanish into the skipped part). Each returned clip carries `et`, its time with the skips removed.
+  A.prepVoice = function (list, tl) {
+    if (!(tl.cuts || []).length) return list.filter(function (e) { return A.inTrim(e, tl); });
+    var out = [];
+    list.forEach(function (ve) {
+      var anchor = ve.cueBar !== undefined ? CT.tl.barStart(tl, ve.cueBar) : null;
+      if (anchor === null) { if (A.inTrim(ve, tl)) out.push(ve); return; }
+      if (CT.tl.inCut(tl, anchor)) return;
+      var probe = { time: CT.tl.inCut(tl, ve.time) ? anchor : ve.time };
+      if (!A.inTrim(probe, tl)) return;
+      var c = {}; for (var k in ve) c[k] = ve[k];
+      c.et = A.E(anchor) - (anchor - ve.time);
+      out.push(c);
+    });
+    return out;
+  };
+
   // Rebuilds the list of things to schedule (clicks and spoken cues) for the current project and speed.
   A.planVoice = function () {
     var tl = CT.state.tl;
-    var v = CT.tl.voiceEvents(tl, CT.state.project, A.speed, A.voiceDur);
-    planEvents = tl.events.concat(v).filter(function (e) { return A.inTrim(e, tl); }).sort(function (a, b) { return a.time - b.time; });
+    var v = A.prepVoice(CT.tl.voiceEvents(tl, CT.state.project, A.speed, A.voiceDur), tl);
+    planEvents = tl.events.filter(function (e) { return A.inTrim(e, tl); }).concat(v);
+    planEvents.forEach(function (e) { e._e = evE(e); });
+    planEvents.sort(function (a, b) { return a._e - b._e; });
     return planEvents;
   };
 
@@ -255,6 +377,7 @@
   A.isTrimmed = function () { return !!A.song && (A.trimStart() > 0 || A.trimEnd() < A.song.duration - 1e-6); };
   // A click (or spoken cue) is played unless it falls outside the trim. Count-in clicks still play when the song's first bar is inside the trim.
   A.inTrim = function (ev, tl) {
+    if (CT.tl.inCut(tl, ev.time)) return false;
     var T0 = A.trimStart(), T1 = A.trimEnd();
     if (ev.time >= T1 - 1e-9 && A.song && T1 < A.song.duration - 1e-6) return false;
     if (T0 <= 0) return true;
@@ -264,11 +387,11 @@
   // Where playback (and Stop) starts: the count-in if there is one, otherwise the start of the trimmed song.
   A.beginPos = function () {
     var tl = CT.state.tl, T0 = A.trimStart();
-    if (T0 <= 0) return -tl.lead;
+    if (T0 <= 0) return A.normPos(-tl.lead);
     for (var i = 0; i < tl.events.length; i++) {
       if (A.inTrim(tl.events[i], tl)) return Math.min(T0, tl.events[i].time);
     }
-    return T0;
+    return A.normPos(T0);
   };
   function fadeNode(src, dest, at, fadeIn, stopAt) {
     if (!fadeIn && stopAt === null) { src.connect(dest); return; }
@@ -406,26 +529,32 @@
     if (i < 0 || i >= tl.starts.length) return null;
     var s = tl.starts[i], e = tl.ends[i];
     if (A.song) { e = Math.min(e, A.trimEnd()); s = Math.max(s, A.trimStart()); }
-    return e - s >= 0.05 ? { start: s, end: e } : null;
+    if (e - s < 0.05) return null;
+    return A.E(e) - A.E(s) >= 0.05 ? { start: s, end: e } : null;       // a section that is entirely skipped cannot loop
   };
 
+  function curE() {
+    var el = (A.ctx.currentTime - t0) * A.speed;
+    if (el < 0) return e0;
+    if (!loopE) return e0 + el;
+    var len = loopE.end - loopE.start, first = loopE.end - e0;
+    if (el < first) return e0 + el;
+    return loopE.start + ((el - first) % len);
+  }
   A.currentPos = function () {
     if (!A.playing) return A.playhead;
-    var el = (A.ctx.currentTime - t0) * A.speed;
-    if (el < 0) return p0;
-    if (!loopRange) return p0 + el;
-    var len = loopRange.end - loopRange.start, first = loopRange.end - p0;
-    if (el < first) return p0 + el;
-    return loopRange.start + ((el - first) % len);
+    return A.O(curE());
   };
 
   function stopSong() {
     if (songSrc) { dropSrc(songSrc); songSrc = null; }
+    songSrcs.slice().forEach(dropSrc); songSrcs = [];
   }
 
   function startSong(p, startCtx) {
     stopSong();
     if (!A.song) return;
+    if (cutsOf().length) { startSongCut(p, startCtx, loopE ? startCtx + (loopE.end - A.E(p)) / A.speed : null); return; }
     var buf = A.activeBuffer(), r = A.speed;
     var T0 = A.trimStart(), T1 = A.trimEnd();
     if (!buf || p >= T1) return;
@@ -454,23 +583,25 @@
     if (!A.playing) return;
     var ev = planEvents, now = A.ctx.currentTime;
     for (;;) {
-      if (idx < ev.length && (!loopRange || ev[idx].time < loopRange.end - 1e-9)) {
-        var when = passBase + (ev[idx].time - passStartSong) / A.speed;
+      if (idx < ev.length && (!loopE || ev[idx]._e < loopE.end - 1e-9)) {
+        var when = passBase + (ev[idx]._e - passStartE) / A.speed;
         if (when > now + AHEAD) break;
         if (when >= now - 0.005) scheduleClick(ev[idx], Math.max(when, now));
         idx++;
         continue;
       }
-      if (!loopRange) break;
-      var passEnd = passBase + (loopRange.end - passStartSong) / A.speed;
+      if (!loopE) break;
+      var passEnd = passBase + (loopE.end - passStartE) / A.speed;
       if (passEnd > now + AHEAD) break;
+      var plen = (loopE.end - loopE.start) / A.speed;
       passBase = passEnd;
-      passStartSong = loopRange.start;
-      startTracks(loopRange.start, passEnd, passEnd + (loopRange.end - loopRange.start) / A.speed);
-      idx = CT.tl.lowerBound(ev, loopRange.start - 1e-9);
+      passStartE = loopE.start;
+      startTracks(loopRange.start, passEnd, passEnd + plen);
+      if (cutsOf().length) startSongCut(loopRange.start, passEnd, passEnd + plen);
+      idx = lbE(ev, loopE.start - 1e-9);
     }
     pruneNodes();
-    if (!loopRange && A.currentPos() >= A.endTime()) { finish(); return; }
+    if (!loopE && curE() >= A.E(A.endTime()) - 1e-9) { finish(); return; }
     timer = setTimeout(scheduler, LOOKAHEAD_MS);
   }
 
@@ -510,14 +641,16 @@
     } else if (p >= A.endTime() - 0.01 || p < A.beginPos() - 1e-9) {
       p = A.beginPos();
     }
+    p = A.normPos(p);                              // never start inside a skipped part
+    setLoopE(); cutSig = cutSigOf();
     t0 = A.ctx.currentTime + 0.1;
-    p0 = p;
+    p0 = p; e0 = A.E(p);
     A.playing = true;
     startSong(p, t0);
-    startTracks(p, t0, loopRange ? t0 + (loopRange.end - p) / A.speed : null);
-    passBase = t0; passStartSong = p;
+    startTracks(p, t0, loopE ? t0 + (loopE.end - e0) / A.speed : null);
+    passBase = t0; passStartE = e0;
     A.planVoice();
-    idx = CT.tl.lowerBound(planEvents, p - 1e-9);
+    idx = lbE(planEvents, e0 - 1e-9);
     scheduler();
     frame();
     if (A.onState) A.onState();
@@ -558,25 +691,27 @@
       return;
     }
     var now = A.ctx.currentTime, pos = A.currentPos();
+    if (cutSigOf() !== cutSig) { A.playhead = A.normPos(pos); halt(); A.start(); return; }     // the skipped parts moved: carry on from here
     nodes.forEach(function (n) { if (n.when > now) { try { n.s.stop(); } catch (e) {} } });
     nodes = nodes.filter(function (n) { return n.when <= now; });
     if (loopRange) {
       var nr = A.loopRangeFor(CT.state.sel);
       if (!nr || pos < nr.start || pos >= nr.end) { A.playhead = nr ? nr.start : pos; halt(); A.start(); return; }
       var changed = nr.start !== loopRange.start || nr.end !== loopRange.end;
-      loopRange = nr;
+      if (changed && cutsOf().length) { A.playhead = pos; halt(); A.start(); return; }
+      loopRange = nr; setLoopE();
       if (changed && A.tracks.length) {
         stopTrackSrcs();
         var T = now + 0.03, pT = pos + 0.03 * A.speed;
-        startTracks(pT, T, T + (nr.end - pT) / A.speed);
+        startTracks(pT, T, T + (loopE.end - A.E(pT)) / A.speed);
       }
       if (songSrc) {
         songSrc.loopStart = Math.max(0, nr.start) / A.speed;
         songSrc.loopEnd = (A.song ? Math.min(A.trimEnd(), nr.end) : nr.end) / A.speed;
       }
     }
-    p0 = pos; t0 = now; passBase = now; passStartSong = pos;
+    p0 = pos; e0 = A.E(pos); t0 = now; passBase = now; passStartE = e0;
     A.planVoice();
-    idx = CT.tl.lowerBound(planEvents, pos + 0.01);
+    idx = lbE(planEvents, e0 + 0.01);
   };
 })(typeof window !== 'undefined' ? window : globalThis);

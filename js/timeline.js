@@ -57,9 +57,11 @@
   }
 
   var MAX_TRACKS = 4;
+  function newId(p) { return p + Math.random().toString(36).slice(2, 10); }
   function normalizeTrack(raw) {
     raw = raw || {};
     return {
+      id: typeof raw.id === 'string' && raw.id ? raw.id.slice(0, 24) : newId('k'),
       name: String(raw.name || 'Track').slice(0, 60),
       offsetSec: isFinite(+raw.offsetSec) ? clamp(Math.round(+raw.offsetSec * 1000) / 1000, -600, 600) : 0,
       pitch: isFinite(+raw.pitch) ? clamp(Math.round(+raw.pitch * 100) / 100, -12, 12) : 0,
@@ -82,6 +84,7 @@
       tracks: [],
       voiceVolume: 1,
       cues: [],
+      skips: [],
       sections: [normalizeSection({ toEnd: true })]
     };
   }
@@ -105,7 +108,22 @@
       songVolume: isFinite(+st.songVolume) && st.songVolume !== undefined ? clamp(+st.songVolume, 0, 1) : 1,
       voiceVolume: isFinite(+st.voiceVolume) && st.voiceVolume !== undefined && st.voiceVolume !== null ? clamp(+st.voiceVolume, 0, 1) : 1,
       cues: (Array.isArray(raw.cues) ? raw.cues : []).map(normalizeCue).filter(Boolean),
+      skips: (Array.isArray(raw.skips) ? raw.skips : []).map(normalizeSkip).filter(Boolean).slice(0, 64),
       sections: secs
+    };
+  }
+
+  // A skip removes the music from the start of bar `from` up to the start of bar `to` (bars may be quarter steps, e.g. 33.5).
+  // `tracks` lists the ids of the backing tracks the skip applies to (tracks added later are not affected by it).
+  function normalizeSkip(raw) {
+    raw = raw || {};
+    var from = Math.round((+raw.from || 0) * 4) / 4, to = Math.round((+raw.to || 0) * 4) / 4;
+    if (!(from >= 1) || !(to > from) || to > 5000) return null;
+    var fade = raw.fade === undefined || raw.fade === null || raw.fade === '' || !isFinite(+raw.fade) ? 10 : clamp(Math.round(+raw.fade), 0, 2000);
+    return {
+      id: typeof raw.id === 'string' && raw.id ? raw.id.slice(0, 24) : newId('s'),
+      from: from, to: to, fade: fade,
+      tracks: Array.isArray(raw.tracks) ? raw.tracks.filter(function (x) { return typeof x === 'string'; }).slice(0, 16) : []
     };
   }
 
@@ -144,6 +162,39 @@
     return lowerBound(events, t + 1e-9) - 1;
   }
 
+  // Song time at (fractional) global bar position pos (1 = start of bar 1); past the last bar it is the end of the last section.
+  function barPosTime(starts, bars, barSecs, pos) {
+    var g = Math.floor(pos + 1e-9), frac = pos - g, rest = g - 1;
+    for (var i = 0; i < bars.length; i++) {
+      if (rest < bars[i]) return starts[i] + (rest + frac) * barSecs[i];
+      rest -= bars[i];
+    }
+    var l = bars.length - 1;
+    return l < 0 ? 0 : starts[l] + bars[l] * barSecs[l];
+  }
+  // Skipped parts: edited(tl, t) is where song time t falls once the cuts are removed; original(tl, e) is the opposite.
+  function edited(tl, t) {
+    var cuts = tl.cuts || [], shift = 0;
+    for (var i = 0; i < cuts.length; i++) {
+      if (t >= cuts[i].e) shift += cuts[i].e - cuts[i].s;
+      else if (t > cuts[i].s) return cuts[i].s - shift;
+      else break;
+    }
+    return t - shift;
+  }
+  function original(tl, e) {
+    var cuts = tl.cuts || [], shift = 0;
+    for (var i = 0; i < cuts.length; i++) {
+      if (e >= cuts[i].s - shift) shift += cuts[i].e - cuts[i].s; else break;
+    }
+    return e + shift;
+  }
+  function inCut(tl, t) {
+    var cuts = tl.cuts || [];
+    for (var i = 0; i < cuts.length; i++) if (t >= cuts[i].s - 1e-9 && t < cuts[i].e - 1e-9) return cuts[i];
+    return null;
+  }
+
   // Builds the timeline. songDuration (s) is optional (0 = no song loaded).
   function compute(project, songDuration) {
     var secs = project.sections, n = secs.length;
@@ -177,6 +228,22 @@
       }
     }
 
+    // skips -> cut ranges in song time, sorted and not overlapping
+    var cuts = [], cutTotal = 0;
+    (project.skips || []).forEach(function (k) {
+      var s = barPosTime(starts, bars, barSecs, k.from), e = barPosTime(starts, bars, barSecs, k.to);
+      if (songDuration > 0) { e = Math.min(e, songDuration); s = Math.min(s, songDuration); }
+      cuts.push({ s: s, e: e, fade: (k.fade || 0) / 1000, id: k.id, tracks: k.tracks || [], from: k.from, to: k.to });
+    });
+    cuts.sort(function (a, b) { return a.s - b.s; });
+    cuts = cuts.filter(function (c, i) {
+      var prev = null;
+      for (var q = i - 1; q >= 0; q--) if (cuts[q].e > cuts[q].s) { prev = cuts[q]; break; }
+      if (prev && c.s < prev.e) c.s = prev.e;
+      return c.e - c.s > 1e-4;
+    });
+    cuts.forEach(function (c) { cutTotal += c.e - c.s; });
+
     var ci = project.countInBars | 0;
     if (ci > 0 && n > 0) {
       var s0 = secs[0];
@@ -197,6 +264,7 @@
       starts: starts, bars: bars, ends: ends, clickSecs: clickSecs, barSecs: barSecs,
       events: events,
       lead: Math.max(0, -earliest),   // seconds of count-in / early clicks before the song starts
+      cuts: cuts, cutTotal: cutTotal,
       lastTime: lastTime
     };
   }
@@ -315,7 +383,7 @@
         for (j = 0; j < c.lead; j++) {
           var cevs = barEvents(c.bar - c.lead + j), row = (c.custom && c.custom[j]) || [];
           for (var cb = 0; cb < cevs.length && cb < row.length; cb++) {
-            if (row[cb] && known(row[cb])) cand.push({ time: cevs[cb].time, key: row[cb], label: true });
+            if (row[cb] && known(row[cb])) cand.push({ time: cevs[cb].time, key: row[cb], label: true, cueBar: c.bar });
           }
         }
         continue;
@@ -326,7 +394,7 @@
         var first = 0, cursor = evs[0].time;
         if (j === 0 && c.style !== 'count' && parsed.keys.length) {
           parsed.keys.forEach(function (k) {
-            cand.push({ time: cursor, key: k, label: true });
+            cand.push({ time: cursor, key: k, label: true, cueBar: c.bar });
             cursor += (durOf(k) + VOICE_GAP) * speed;
           });
           first = 1;                                  // the name replaces "1"
@@ -334,7 +402,7 @@
         if (c.style === 'name') continue;
         for (var b = first; b < evs.length; b++) {
           if (b + 1 > 32) break;
-          cand.push({ time: evs[b].time, key: String(b + 1), label: false });
+          cand.push({ time: evs[b].time, key: String(b + 1), label: false, cueBar: c.bar });
         }
       }
     }
@@ -342,7 +410,7 @@
     var out = [], lastEnd = -Infinity;
     cand.forEach(function (e) {
       if (!e.label && e.time < lastEnd - VOICE_OVERLAP * speed - 1e-9) return;   // would talk over the previous word
-      out.push({ time: e.time, key: e.key, voice: true, kinds: [] });
+      out.push({ time: e.time, key: e.key, voice: true, kinds: [], cueBar: e.cueBar });
       lastEnd = Math.max(lastEnd, e.time + durOf(e.key) * speed);
     });
     return out;
@@ -355,7 +423,7 @@
     normalizeSection: normalizeSection, normalizeTrack: normalizeTrack, MAX_TRACKS: MAX_TRACKS, newProject: newProject, normalizeProject: normalizeProject,
     clickSeconds: clickSeconds, compute: compute,
     lowerBound: lowerBound, lastIndexAtOrBefore: lastIndexAtOrBefore,
-    sectionAt: sectionAt, clickDur: clickDur
+    sectionAt: sectionAt, clickDur: clickDur, normalizeSkip: normalizeSkip, edited: edited, original: original, inCut: inCut, newId: newId
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = CT.tl;
 })(typeof window !== 'undefined' ? window : globalThis);

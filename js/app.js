@@ -107,8 +107,16 @@
     updateCueInfo();
     updateReadouts();
     updateTrimUI();
+    if (skipListStale()) renderSkips();
     W.refresh();
     saveLocal();
+  }
+  // The skip rows show times that follow the tempo map, so they are redrawn when those change.
+  var skipSig = '';
+  function skipListStale() {
+    var sig = JSON.stringify((S.tl.cuts || []).map(function (c) { return [c.id, c.s, c.e]; })) + '|' + skips().length;
+    if (sig === skipSig) return false;
+    skipSig = sig; return true;
   }
 
   // ---------- sections list ----------
@@ -354,9 +362,87 @@
       pan.addEventListener('input', function () { ts.pan = pan.value / 100; A.applyVolumes(); saveLocal(); });
       pan.addEventListener('dblclick', function () { pan.value = 0; ts.pan = 0; A.applyVolumes(); saveLocal(); });
       row.appendChild(lab('Pan', pan));
+      if (skips().length) {
+        var fol = document.createElement('input'); fol.type = 'checkbox';
+        fol.checked = skips().every(function (k) { return k.tracks.indexOf(ts.id) >= 0; });
+        fol.title = 'On: this track skips the same bars as the song. Off: it keeps playing straight through them (use for a track that was already made without those bars).';
+        fol.addEventListener('change', function () {
+          A.pause();
+          skips().forEach(function (k) {
+            var at = k.tracks.indexOf(ts.id);
+            if (fol.checked && at < 0) k.tracks.push(ts.id); else if (!fol.checked && at >= 0) k.tracks.splice(at, 1);
+          });
+          rebuild(); renderSkips();
+        });
+        row.appendChild(lab('', fol, ' follows skips'));
+      }
       box.appendChild(row);
     });
   }
+  // ---------- skips ----------
+  function skips() { return S.project.skips || (S.project.skips = []); }
+  function barText(x) { return String(Math.round(x * 100) / 100); }
+  function skipOverlap(k) {
+    var a = k.from, b = k.to, hit = null;
+    skips().forEach(function (o) { if (o !== k && a < o.to - 1e-9 && b > o.from + 1e-9) hit = o; });
+    return hit;
+  }
+  function renderSkips() {
+    var list = $('skipList'), ks = skips();
+    list.innerHTML = '';
+    $('skipCount').textContent = ks.length ? '(' + ks.length + ')' : '';
+    $('skipEmpty').hidden = ks.length > 0;
+    $('skipHint').hidden = ks.length === 0;
+    var total = TL.totalBars(S.tl);
+    ks.forEach(function (k, i) {
+      var row = document.createElement('div'); row.className = 'trk';
+      var from = numInput(barText(k.from), 0.25, '5.5em'); from.min = 1;
+      var to = numInput(barText(k.to), 0.25, '5.5em'); to.min = 1;
+      var fade = numInput(k.fade, 5, '5em'); fade.min = 0; fade.max = 2000;
+      function apply(fn) {
+        A.pause();
+        var keep = { from: k.from, to: k.to, fade: k.fade };
+        fn();
+        var nk = TL.normalizeSkip({ id: k.id, from: k.from, to: k.to, fade: k.fade, tracks: k.tracks });
+        if (!nk) { k.from = keep.from; k.to = keep.to; k.fade = keep.fade; setMsg('A skip needs the second bar to be after the first.', 'err'); renderSkips(); return; }
+        k.from = nk.from; k.to = nk.to; k.fade = nk.fade;
+        if (skipOverlap(k)) { k.from = keep.from; k.to = keep.to; k.fade = keep.fade; setMsg('Skips cannot overlap.', 'err'); renderSkips(); return; }
+        rebuild(); renderSkips();
+      }
+      from.addEventListener('change', function () { apply(function () { k.from = parseFloat(from.value); }); });
+      to.addEventListener('change', function () { apply(function () { k.to = parseFloat(to.value); }); });
+      fade.addEventListener('change', function () { apply(function () { k.fade = parseFloat(fade.value); }); });
+      row.appendChild(document.createTextNode((i + 1) + '.  Skip from bar '));
+      row.appendChild(from); row.appendChild(document.createTextNode(' to bar ')); row.appendChild(to);
+      row.appendChild(lab('Crossfade', fade, 'ms'));
+      var cut = null;
+      S.tl.cuts.forEach(function (c) { if (c.id === k.id) cut = c; });
+      var info = document.createElement('span'); info.className = 'hint'; info.style.margin = '0';
+      if (cut) {
+        var nb = k.to - k.from;
+        info.textContent = barText(nb) + (nb === 1 ? ' bar' : ' bars') + ' · ' + fmtTime(cut.e - cut.s).replace(/\.\d+$/, '') + ' removed · ' + fmtTime(cut.s).replace(/\.\d+$/, '') + ' → ' + fmtTime(cut.e).replace(/\.\d+$/, '');
+        if (k.from >= total + 1) info.textContent = 'Beyond the end of the song: nothing is skipped.';
+        else if (nb % 1 !== 0 && false) info.textContent += '';
+      } else info.textContent = 'Nothing to skip here.';
+      row.appendChild(info);
+      row.appendChild(btn('Remove', 'Take this skip out', function () { A.pause(); skips().splice(i, 1); rebuild(); renderSkips(); renderTracks(); }));
+      list.appendChild(row);
+    });
+  }
+  function addSkip() {
+    A.pause();
+    var pos = A.playhead, from = Math.max(1, TL.barAt(S.tl, Math.max(0, pos))), total = TL.totalBars(S.tl);
+    var to = Math.min(from + 4, total + 1);
+    if (!(to > from)) { from = Math.max(1, total - 3); to = total + 1; }
+    var k = TL.normalizeSkip({ from: from, to: to, fade: 10, tracks: S.project.tracks.map(function (t) { return t.id; }) });
+    if (!k) { setMsg('Could not add a skip here.', 'err'); return; }
+    var guard = 0;
+    while (skipOverlap(k) && guard++ < 200) { k.from += 4; k.to += 4; }       // find free bars after it
+    if (skipOverlap(k)) { setMsg('There is no free place for another skip.', 'err'); return; }
+    skips().push(k);
+    rebuild(); renderSkips(); renderTracks();
+  }
+
   var trackSlot = -1;
   function pickTrackFile(i) { trackSlot = i; $('trkFile').click(); }
   function loadTrackFile(file) {
@@ -852,6 +938,8 @@
       });
     }
     makeCollapsible('secPanel', 'secToggle', 'clicktrack-sections-collapsed', 'the Sections panel');
+    makeCollapsible('skipPanel', 'skipToggle', 'clicktrack-skips-collapsed', 'the Skips panel');
+    $('skipAdd').addEventListener('click', addSkip);
     makeCollapsible('editor', 'edToggle', 'clicktrack-editor-collapsed', 'the section editor');
     makeCollapsible('cuePanel', 'cueToggle', 'clicktrack-cues-collapsed', 'the Voice cues panel');
 

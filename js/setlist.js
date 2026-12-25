@@ -319,7 +319,9 @@
     var d = it.songRef && it.songRef.duration, p = i === cur ? CT.state.project : it.project;
     if (!d) return 0;
     var a = +p.trimStart > 0 ? Math.min(+p.trimStart, d) : 0, b = +p.trimEnd > 0 && +p.trimEnd < d ? +p.trimEnd : d;
-    return Math.max(0, b - a);
+    var cuts = i === cur ? (CT.state.tl.cuts || []) : (p.skips && p.skips.length ? CT.tl.compute(p, d).cuts : []), cut = 0;
+    cuts.forEach(function (c) { var s = Math.max(c.s, a), e = Math.min(c.e, b); if (e > s) cut += e - s; });
+    return Math.max(0, b - a - cut);
   }
   var curLen = 0;
   function fmtLong(s) {
