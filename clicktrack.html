@@ -9,6 +9,21 @@
 <body>
 <div class="app">
 
+  <!-- Show/hide panels (right side) -->
+  <aside class="panel" id="viewPanel">
+    <button id="viewToggle" class="iconbtn viewtoggle" aria-expanded="true" title="Show or hide the panels">&#9776; Panels</button>
+    <div id="viewBody">
+      <div class="slmodehead">Show panels</div>
+      <label><input type="checkbox" data-panel="mixPanel" checked> Mix</label>
+      <label><input type="checkbox" data-panel="trkPanel" checked> Backing tracks</label>
+      <label><input type="checkbox" data-panel="detPanel" checked> Detect tempo</label>
+      <label><input type="checkbox" data-panel="secPanel" checked> Sections</label>
+      <label><input type="checkbox" data-panel="skipPanel" checked> Skips</label>
+      <label><input type="checkbox" data-panel="editor" checked> Section editor</label>
+      <label><input type="checkbox" data-panel="cuePanel" checked> Voice cues</label>
+    </div>
+  </aside>
+
   <!-- Setlist (left side) -->
   <aside class="panel dropzone" id="slPanel" data-drop="Drop project files (.clicktrack.json) here">
     <div class="row between">

@@ -1256,4 +1256,30 @@
     onChange: function (fn) { changeHook = fn; },
     hasLoadedSong: function () { return !!A.song || S.project.tracks.length > 0; }
   };
+
+  // ---- panel visibility menu ----
+  (function () {
+    var KEY = 'clicktrack-panels-hidden', vp = document.getElementById('viewPanel');
+    if (!vp) return;
+    var hidden = [];
+    try { hidden = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) {}
+    var boxes = vp.querySelectorAll('input[data-panel]');
+    function applyAll() {
+      Array.prototype.forEach.call(boxes, function (b) {
+        var el = document.getElementById(b.getAttribute('data-panel'));
+        if (el) el.classList.toggle('vhide', !b.checked);
+      });
+    }
+    Array.prototype.forEach.call(boxes, function (b) {
+      b.checked = hidden.indexOf(b.getAttribute('data-panel')) < 0;
+      b.addEventListener('change', function () {
+        hidden = [];
+        Array.prototype.forEach.call(boxes, function (x) { if (!x.checked) hidden.push(x.getAttribute('data-panel')); });
+        try { localStorage.setItem(KEY, JSON.stringify(hidden)); } catch (e) {}
+        applyAll();
+      });
+    });
+    document.getElementById('viewToggle').addEventListener('click', function () { vp.classList.toggle('open'); });
+    applyAll();
+  })();
 })(typeof window !== 'undefined' ? window : globalThis);

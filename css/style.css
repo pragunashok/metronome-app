@@ -215,3 +215,15 @@ body.perf { padding-bottom: 16px; }
 #slPanel.open + #slToggle { display: none !important; }
 .slsave { margin-top: 12px; padding-top: 10px; border-top: 1px solid #2c313b; }
 .slsave input[type=text] { width: 100%; box-sizing: border-box; }
+
+/* ---- panel visibility menu (right side) ---- */
+#viewPanel { position: fixed; right: 16px; top: 20px; width: 190px; margin: 0; padding: 10px 12px; z-index: 30; }
+#viewPanel label { display: flex; align-items: center; gap: 8px; margin: 5px 0; cursor: pointer; }
+.viewtoggle { display: none; }
+.vhide { display: none !important; }
+@media (max-width: 1699px) {
+  #viewPanel { width: auto; min-width: 170px; right: 10px; top: 10px; }
+  .viewtoggle { display: block; width: 100%; text-align: left; }
+  #viewPanel:not(.open) #viewBody { display: none; }
+  #viewPanel:not(.open) { padding: 4px; min-width: 0; background: transparent; border-color: transparent; box-shadow: none; }
+}
