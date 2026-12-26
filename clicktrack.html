@@ -219,9 +219,12 @@
         <select id="rtDevice"><option value="">System default output</option></select>
         <button id="rtFind" title="Lists the audio devices by name (the browser asks for the microphone only to reveal the names)">Find devices</button>
       </div>
+      <div class="row tight">
+        <label class="inline" title="Adds a row per input of the interface. An input is only opened while it is sent to at least one output."><input type="checkbox" id="rtInOn"> Also route the interface's inputs (guitar, keys, mics, drums)</label>
+      </div>
       <div class="hint" id="rtStatus"></div>
       <div class="rtwrap" id="rtMatrix"></div>
-      <div class="hint">Each row is a source, each column an output of the interface. L and R are the source's left and right side after its pan setting (Mix panel / track pan), so the pans still decide what goes where; L+R sends both summed to one output (mono). A source may go to several outputs. Level and delay apply to the whole output; the delay can line the PA up with the in-ears. These settings belong to this computer and browser, not to the project. The export is not affected.</div>
+      <div class="hint">Each row is a source, each column an output of the interface. L and R are the source's left and right side after its pan setting (Mix panel / track pan), so the pans still decide what goes where; L+R sends both summed to one output (mono). A source may go to several outputs. Live inputs go through the browser, which adds delay (tens of milliseconds): fine for checking a signal or feeding the PA from a quiet source, but too slow to play and sing through in-ears; monitor those on the interface's own monitoring or a mixer. Level and delay apply to the whole output; the delay can line the PA up with the in-ears. These settings belong to this computer and browser, not to the project. The export is not affected.</div>
     </div>
   </section>
 

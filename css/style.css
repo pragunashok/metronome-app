@@ -239,3 +239,9 @@ body.perf { padding-bottom: 16px; }
 .rtbl input[type=number] { width: 4.4em; padding: 3px 4px; }
 .rtbl .rsep th, .rtbl .rsep td { border-top: 1px solid #2c313b; }
 .hint.warn { color: #ff9b7a; } .hint.good { color: #8fd68f; }
+.rtbl th.il { white-space: nowrap; }
+.vu { display: inline-block; width: 42px; height: 8px; background: #20242d; border-radius: 4px; overflow: hidden; vertical-align: middle; margin-right: 4px; }
+.vu i { display: block; height: 100%; width: 0; background: #4fd1c5; }
+.rtbl th.il.live .vu i { background: #8fd68f; }
+.rtbl td.trim { text-align: left; padding-left: 12px; white-space: nowrap; color: var(--muted); font-size: 0.78rem; }
+.rtbl td.trim input { width: 3.8em; padding: 3px 4px; }

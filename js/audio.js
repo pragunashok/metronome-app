@@ -78,6 +78,8 @@
   // Every source (click, voice cues and announcements, song, each backing track) ends in a stereo "bus" (after its pan). With routing off
   // the buses go to the normal stereo output. With routing on (A.routeCfg, set by js/routing.js) the output device is chosen with
   // setSinkId and each bus feeds individual output channels: a cell is 0 = off, 1 = the bus's left, 2 = its right, 3 = both summed (mono).
+  var inBus = {}, inOpen = {};  // live inputs: inBus[channel number] = mono bus; inOpen[first channel of a pair] = the open capture
+  A.inputError = '';
   A.routeCfg = null;            // { enabled, deviceId, cells: { click: [modes], voice, song, t0, t1, ... }, level: [per output], delay: [ms per output] }
   A.outCh = 2;                  // output channels the device offers
   A.routeError = '';
@@ -86,6 +88,7 @@
   function routeSources() {
     var l = [{ id: 'click', bus: clickBus }, { id: 'voice', bus: voiceBus }, { id: 'song', bus: songBus }];
     A.tracks.forEach(function (t, i) { if (t && t.bus) l.push({ id: 't' + i, bus: t.bus }); });
+    Object.keys(inBus).forEach(function (n) { l.push({ id: 'i' + n, bus: inBus[n] }); });      // live inputs (mono, as left = right)
     return l;
   }
   function dropRoute() {
@@ -136,6 +139,70 @@
     rtOn = true; rtN = N;
     A.applyRouteLevels();
   };
+
+  // ---------- live inputs ----------
+  // The interface's inputs reach the browser as stereo pair devices ("IN 01-02" = inputs 1 and 2, ...). A pair is only opened while at least
+  // one of its two inputs is sent somewhere in the routing matrix. Each input is a mono source (its signal on both sides of its bus).
+  function closeInput(s) {
+    var o = inOpen[s]; if (!o) return;
+    delete inOpen[s];
+    if (o.stream) o.stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) { /* ignore */ } });
+    (o.nodes || []).forEach(function (n) { try { n.disconnect(); } catch (e) { /* ignore */ } });
+    try { o.src.disconnect(); o.sp.disconnect(); } catch (e) { /* ignore */ }
+    (o.chs || []).forEach(function (n) { delete inBus[n]; });
+  }
+  function openInput(s, id) {
+    inOpen[s] = { id: id, pending: true };
+    var md = root.navigator && root.navigator.mediaDevices;
+    if (!md) { delete inOpen[s]; A.inputError = 'This page cannot use audio inputs (it needs https or localhost).'; return Promise.resolve(); }
+    return md.getUserMedia({ audio: { deviceId: { exact: id }, channelCount: 2, echoCancellation: false, noiseSuppression: false, autoGainControl: false, latency: 0 } }).then(function (stream) {
+      if (!inOpen[s] || inOpen[s].id !== id) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+      var src = A.ctx.createMediaStreamSource(stream), sp = A.ctx.createChannelSplitter(2), o = { id: id, stream: stream, src: src, sp: sp, nodes: [], chs: [] };
+      src.connect(sp);
+      for (var k = 0; k < 2; k++) {
+        var n = s + k, g = A.ctx.createGain(), an = A.ctx.createAnalyser(), m = A.ctx.createChannelMerger(2);
+        an.fftSize = 1024;
+        sp.connect(g, k); g.connect(an); g.connect(m, 0, 0); g.connect(m, 0, 1);
+        inBus[n] = { uid: ++busUid, out: m, gain: g, an: an };
+        o.chs.push(n); o.nodes.push(g, an, m);
+      }
+      inOpen[s] = o;
+      A.applyInGains();
+    }).catch(function (e) {
+      delete inOpen[s];
+      A.inputError = 'Could not open input ' + s + '-' + (s + 1) + ': ' + (e && e.message ? e.message : e);
+    });
+  }
+  A.applyInGains = function () {
+    var g = (A.routeCfg && A.routeCfg.inGain) || [];
+    Object.keys(inBus).forEach(function (n) { inBus[n].gain.gain.value = g[n] === undefined ? 1 : g[n]; });
+  };
+  // Opens the pairs that are in use and closes the others, then rebuilds the routing.
+  A.syncInputs = function () {
+    if (!A.ctx) return Promise.resolve();
+    var cfg = A.routeCfg || {}, want = {};
+    if (cfg.enabled && cfg.inputsOn && cfg.inDevs) {
+      Object.keys(cfg.inDevs).forEach(function (st) {
+        var s = +st, used = [s, s + 1].some(function (n) { return ((cfg.cells || {})['i' + n] || []).some(function (m) { return m | 0; }); });
+        if (used) want[s] = cfg.inDevs[st].id;
+      });
+    }
+    Object.keys(inOpen).forEach(function (s) { if (!want[s] || inOpen[s].id !== want[s]) closeInput(+s); });
+    A.inputError = '';
+    var jobs = Object.keys(want).filter(function (s) { return !inOpen[s]; }).map(function (s) { return openInput(+s, want[s]); });
+    return Promise.all(jobs).then(function () { A.syncRoute(); });
+  };
+  A.inputOpen = function () { return Object.keys(inBus).map(Number); };
+  // Peak level 0..1 of a live input (for the meters).
+  A.inputPeak = function (n) {
+    var b = inBus[n]; if (!b) return 0;
+    var buf = b.buf || (b.buf = new Float32Array(b.an.fftSize)), p = 0;
+    b.an.getFloatTimeDomainData(buf);
+    for (var i = 0; i < buf.length; i++) { var v = Math.abs(buf[i]); if (v > p) p = v; }
+    return p;
+  };
+  A.latencyInfo = function () { return A.ctx ? { base: A.ctx.baseLatency || 0, out: A.ctx.outputLatency || 0 } : { base: 0, out: 0 }; };
+
   // Opens the chosen device (or the default one) and reads how many channels it has.
   A.applyRouting = function () {
     A.ensure();
@@ -145,6 +212,7 @@
     return A.ctx.setSinkId(id).then(function () {
       A.outCh = cfg.enabled ? Math.max(2, A.ctx.destination.maxChannelCount || 2) : 2;
       A.syncRoute(true);
+      A.syncInputs();
       return A.outCh;
     }, function (e) {
       A.routeError = 'Could not open that output device: ' + (e && e.message ? e.message : e);
