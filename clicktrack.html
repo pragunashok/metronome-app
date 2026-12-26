@@ -16,6 +16,7 @@
       <div class="slmodehead">Show panels</div>
       <label><input type="checkbox" data-panel="mixPanel" checked> Mix</label>
       <label><input type="checkbox" data-panel="trkPanel" checked> Backing tracks</label>
+      <label><input type="checkbox" data-panel="routePanel" checked> Output routing</label>
       <label><input type="checkbox" data-panel="detPanel" checked> Detect tempo</label>
       <label><input type="checkbox" data-panel="secPanel" checked> Sections</label>
       <label><input type="checkbox" data-panel="skipPanel" checked> Skips</label>
@@ -198,6 +199,29 @@
     <div class="cbody" id="trkBody">
       <div id="trkList"></div>
       <div class="hint">Up to 4 tracks play together with the song and the click. Each has its own offset, pitch, volume, mute and pan, and goes into the exported MP3 and the project file as set. Offset: positive starts the track later, negative skips into its beginning.</div>
+    </div>
+  </section>
+
+  <!-- Output routing -->
+  <section class="panel" id="routePanel">
+    <div class="row between">
+      <div class="row tight">
+        <button id="rtToggle" class="iconbtn" aria-expanded="true" title="Collapse or expand the Output routing panel">&#9662;</button>
+        <h2>Output routing</h2>
+      </div>
+      <div class="row tight ctools">
+        <button id="rtReset" title="Click, voice cues and song to outputs 1/2 (IEM), backing tracks to outputs 3/4 (FOH)">Standard layout</button>
+      </div>
+    </div>
+    <div class="cbody" id="rtBody">
+      <div class="row tight">
+        <label class="inline"><input type="checkbox" id="rtOn"> Send audio to the output device below</label>
+        <select id="rtDevice"><option value="">System default output</option></select>
+        <button id="rtFind" title="Lists the audio devices by name (the browser asks for the microphone only to reveal the names)">Find devices</button>
+      </div>
+      <div class="hint" id="rtStatus"></div>
+      <div class="rtwrap" id="rtMatrix"></div>
+      <div class="hint">Each row is a source, each column an output of the interface. L and R are the source's left and right side after its pan setting (Mix panel / track pan), so the pans still decide what goes where; L+R sends both summed to one output (mono). A source may go to several outputs. Level and delay apply to the whole output; the delay can line the PA up with the in-ears. These settings belong to this computer and browser, not to the project. The export is not affected.</div>
     </div>
   </section>
 
@@ -401,5 +425,6 @@
 <script src="js/app.js"></script>
 <script src="js/zip.js"></script>
 <script src="js/setlist.js"></script>
+<script src="js/routing.js"></script>
 </body>
 </html>

@@ -227,3 +227,15 @@ body.perf { padding-bottom: 16px; }
   #viewPanel:not(.open) #viewBody { display: none; }
   #viewPanel:not(.open) { padding: 4px; min-width: 0; background: transparent; border-color: transparent; box-shadow: none; }
 }
+
+/* ---- output routing ---- */
+.rtwrap { overflow-x: auto; margin: 10px 0; }
+.rtbl { border-collapse: collapse; font-size: 0.85rem; }
+.rtbl th, .rtbl td { padding: 3px 5px; text-align: center; }
+.rtbl th.rl, .rtbl tbody th { text-align: left; font-weight: 600; white-space: nowrap; padding-right: 12px; }
+.rtbl thead th { color: var(--muted); font-weight: 600; }
+.rtbl select { padding: 3px 2px; min-width: 3.6em; }
+.rtbl select.on { background: #3a3513; border-color: var(--accent); }
+.rtbl input[type=number] { width: 4.4em; padding: 3px 4px; }
+.rtbl .rsep th, .rtbl .rsep td { border-top: 1px solid #2c313b; }
+.hint.warn { color: #ff9b7a; } .hint.good { color: #8fd68f; }

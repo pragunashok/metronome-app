@@ -40,6 +40,7 @@
 
   // A pan bus: stereo in -> stereo out. pan -1..1. At 0 the stereo image is untouched; towards a side the
   // two channels are folded (averaged) onto that side, so +/-1 puts the mono sum of the source on one channel.
+  var busUid = 0;
   function makeBus() {
     var c = A.ctx, inp = c.createGain(), sp = c.createChannelSplitter(2), mg = c.createChannelMerger(2);
     inp.channelCount = 2; inp.channelCountMode = 'explicit'; inp.channelInterpretation = 'speakers';
@@ -47,14 +48,13 @@
     inp.connect(sp);
     sp.connect(g.ll, 0); sp.connect(g.rl, 1); sp.connect(g.lr, 0); sp.connect(g.rr, 1);
     g.ll.connect(mg, 0, 0); g.rl.connect(mg, 0, 0); g.lr.connect(mg, 0, 1); g.rr.connect(mg, 0, 1);
-    mg.connect(c.destination);
     function setPan(p) {
       var w = Math.abs(p);
       if (p < 0) { g.ll.gain.value = 1 - w / 2; g.rl.gain.value = w / 2; g.lr.gain.value = 0; g.rr.gain.value = 1 - w; }
       else { g.ll.gain.value = 1 - w; g.rl.gain.value = 0; g.lr.gain.value = w / 2; g.rr.gain.value = 1 - w / 2; }
     }
     setPan(0);
-    return { input: inp, setPan: setPan, dispose: function () { try { inp.disconnect(); mg.disconnect(); } catch (e) {} } };
+    return { uid: ++busUid, input: inp, out: mg, setPan: setPan, dispose: function () { try { inp.disconnect(); mg.disconnect(); } catch (e) {} } };
   }
 
   A.ensure = function () {
@@ -67,10 +67,103 @@
       clickGain.connect(clickBus.input); songGain.connect(songBus.input); voiceGain.connect(voiceBus.input);
       A.applyVolumes();
       A.loadVoices();
+      if (A.routeCfg && A.routeCfg.enabled) A.routingPending = A.applyRouting().catch(function (e) { A.routeError = e && e.message ? e.message : String(e); A.syncRoute(true); });
     }
     if (A.ctx.state === 'suspended') A.ctx.resume();
     return A.ctx;
   };
+
+
+  // ---------- output routing ----------
+  // Every source (click, voice cues and announcements, song, each backing track) ends in a stereo "bus" (after its pan). With routing off
+  // the buses go to the normal stereo output. With routing on (A.routeCfg, set by js/routing.js) the output device is chosen with
+  // setSinkId and each bus feeds individual output channels: a cell is 0 = off, 1 = the bus's left, 2 = its right, 3 = both summed (mono).
+  A.routeCfg = null;            // { enabled, deviceId, cells: { click: [modes], voice, song, t0, t1, ... }, level: [per output], delay: [ms per output] }
+  A.outCh = 2;                  // output channels the device offers
+  A.routeError = '';
+  var rtSig = '', rtNodes = [], rtSum = [], rtDelay = [], rtOn = false, rtN = 2;
+  A.routeTarget = function () { return A.ctx.destination; };     // tests may replace it
+  function routeSources() {
+    var l = [{ id: 'click', bus: clickBus }, { id: 'voice', bus: voiceBus }, { id: 'song', bus: songBus }];
+    A.tracks.forEach(function (t, i) { if (t && t.bus) l.push({ id: 't' + i, bus: t.bus }); });
+    return l;
+  }
+  function dropRoute() {
+    rtNodes.forEach(function (n) { try { n.disconnect(); } catch (e) { /* ignore */ } });
+    rtNodes = []; rtSum = []; rtDelay = [];
+  }
+  A.applyRouteLevels = function () {
+    var cfg = A.routeCfg || {};
+    rtSum.forEach(function (g, o) {
+      var lv = cfg.level && cfg.level[o] !== undefined ? cfg.level[o] : 1;
+      g.gain.value = lv;
+      rtDelay[o].delayTime.value = Math.max(0, Math.min(1, ((cfg.delay && cfg.delay[o]) || 0) / 1000));
+    });
+  };
+  A.syncRoute = function (force) {
+    if (!A.ctx || !clickBus) return;
+    var cfg = A.routeCfg, on = !!(cfg && cfg.enabled && !A.routeError), srcs = routeSources();
+    var sig = (on ? A.outCh + JSON.stringify(cfg.cells) : 'plain') + '|' + srcs.map(function (s) { return s.id + ':' + s.bus.uid; }).join(',');
+    if (!force && sig === rtSig) { if (on) A.applyRouteLevels(); return; }
+    rtSig = sig;
+    srcs.forEach(function (s) { try { s.bus.out.disconnect(); } catch (e) { /* ignore */ } });
+    dropRoute();
+    var target = A.routeTarget();
+    if (!on) {
+      rtOn = false; rtN = 2;
+      if (target === A.ctx.destination) { try { target.channelCount = 2; target.channelCountMode = 'max'; target.channelInterpretation = 'speakers'; } catch (e) { /* ignore */ } }
+      srcs.forEach(function (s) { s.bus.out.connect(target); });
+      return;
+    }
+    var N = Math.max(2, A.outCh);
+    try { target.channelCount = N; target.channelCountMode = 'explicit'; target.channelInterpretation = 'discrete'; } catch (e) { /* ignore */ }
+    var merger = A.ctx.createChannelMerger(N); merger.connect(target); rtNodes.push(merger);
+    for (var o = 0; o < N; o++) {
+      var sum = A.ctx.createGain(), dl = A.ctx.createDelay(1);
+      sum.connect(dl); dl.connect(merger, 0, o);
+      rtSum.push(sum); rtDelay.push(dl); rtNodes.push(sum, dl);
+    }
+    srcs.forEach(function (s) {
+      var row = (cfg.cells && cfg.cells[s.id]) || [], sp = A.ctx.createChannelSplitter(2);
+      s.bus.out.connect(sp); rtNodes.push(sp);
+      for (var k = 0; k < N; k++) {
+        var m = row[k] | 0;
+        if (m === 1) sp.connect(rtSum[k], 0);
+        else if (m === 2) sp.connect(rtSum[k], 1);
+        else if (m === 3) { var h = A.ctx.createGain(); h.gain.value = 0.5; sp.connect(h, 0); sp.connect(h, 1); h.connect(rtSum[k]); rtNodes.push(h); }
+      }
+    });
+    rtOn = true; rtN = N;
+    A.applyRouteLevels();
+  };
+  // Opens the chosen device (or the default one) and reads how many channels it has.
+  A.applyRouting = function () {
+    A.ensure();
+    var cfg = A.routeCfg || {}, id = cfg.enabled ? (cfg.deviceId || '') : '';
+    A.routeError = '';
+    if (!A.ctx.setSinkId) { A.routeError = 'This browser cannot choose an output device (use a recent Chrome).'; A.syncRoute(true); return Promise.reject(new Error(A.routeError)); }
+    return A.ctx.setSinkId(id).then(function () {
+      A.outCh = cfg.enabled ? Math.max(2, A.ctx.destination.maxChannelCount || 2) : 2;
+      A.syncRoute(true);
+      return A.outCh;
+    }, function (e) {
+      A.routeError = 'Could not open that output device: ' + (e && e.message ? e.message : e);
+      A.outCh = 2; A.syncRoute(true);
+      throw new Error(A.routeError);
+    });
+  };
+  // A short test tone on one output channel (straight to the output, bypassing the sources). false when routing is not active.
+  A.testTone = function (o) {
+    A.ensure();
+    if (!rtOn || !rtSum[o]) return false;
+    var osc = A.ctx.createOscillator(), g = A.ctx.createGain(), t = A.ctx.currentTime + 0.03;
+    osc.frequency.value = 1000; osc.connect(g); g.connect(rtSum[o]);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.12, t + 0.02); g.gain.setValueAtTime(0.12, t + 0.6); g.gain.linearRampToValueAtTime(0, t + 0.7);
+    osc.start(t); osc.stop(t + 0.75);
+    osc.onended = function () { try { osc.disconnect(); g.disconnect(); } catch (e) { /* ignore */ } };
+    return true;
+  };
+  A.routeInfo = function () { return { on: rtOn, channels: rtN, error: A.routeError }; };
 
   A.applyVolumes = function () {
     if (!A.ctx) return;
@@ -86,6 +179,7 @@
       t.gain.gain.value = s.mute ? 0 : s.volume;
       t.bus.setPan(A.splitPreview ? s.pan : 0);
     });
+    A.syncRoute();
   };
 
   // ---------- backing tracks ----------
@@ -661,6 +755,8 @@
   A.start = function () {
     A.ensure();
     if (A.playing) return;
+    if (A.routingPending) { var rp = A.routingPending; A.routingPending = null; rp.then(function () { A.start(); }); return; }   // the chosen output device is still being opened
+    A.syncRoute();
     if (A.song && !A.activeBuffer()) return;       // song still being prepared for this speed
     var tl = CT.state.tl;
     var p = A.playhead;
