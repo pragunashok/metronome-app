@@ -7,7 +7,7 @@
 
   var W = CT.wave = { pps: 60, follow: true, onSeek: null };
   var scroll, spacer, canvas;
-  var MAIN_H = 230;                                  // backing-track lanes are a third of the main height
+  var MAIN_H = 170;                                  // backing-track lanes are a quarter of the main height
   W.mainH = 0;                                       // 0 = default height; performance mode sets a bigger one
   var LANE_COLORS = ['#58b36a', '#c97bd1', '#e0a43a', '#4fb8c9'];
 
@@ -142,8 +142,9 @@
     var A = CT.audio, tl = CT.state.tl, S = CT.state;
     var dpr = root.devicePixelRatio || 1;
     var nLanes = S.project && S.project.tracks ? S.project.tracks.length : 0;
-    var MH = W.mainH || MAIN_H, LANE_H = Math.round(MH / 3);
-    var wantH = (MH + nLanes * LANE_H) + 'px';
+    var MH = W.mainH || MAIN_H, LANE_H = Math.round(MH / 4);
+    var chs = S.project && S.project.chords || [], CH_H = chs.length ? 34 : 0;
+    var wantH = (MH + nLanes * LANE_H + CH_H) + 'px';
     if (canvas.style.height !== wantH) canvas.style.height = wantH;
     var w = canvas.clientWidth, h = canvas.clientHeight, mh = MH;
     if (!w || !h) return;
@@ -263,6 +264,27 @@
       g.fillRect(sx + 2, 19, tw, 15);
       g.fillStyle = k === sel ? '#111' : '#e8eaed';
       g.fillText(txt, sx + 6, 27);
+    }
+
+    // chord lane (below the backing tracks)
+    if (CH_H) {
+      g.save(); var cy0 = mh + nLanes * LANE_H, semi = Math.round(A.pitch || 0), tr2 = CT.chords && CT.chords.transpose;
+      g.fillStyle = '#0c0e12'; g.fillRect(0, cy0, w, CH_H);
+      g.font = 'bold 13px system-ui, sans-serif';
+      for (var hi = 0; hi < chs.length; hi++) {
+        var c0 = chs[hi], t0 = CT.tl.chordTime(tl, S.project, c0.bar, c0.beat);
+        if (t0 === null || t0 === undefined || !isFinite(t0)) continue;
+        var nx = chs[hi + 1], t1 = nx ? CT.tl.chordTime(tl, S.project, nx.bar, nx.beat) : (tl.lastTime || t0 + 4);
+        var bx0 = Math.round(X(t0)), bx1 = Math.round(X(t1));
+        if (bx1 < 0 || bx0 > w) continue;
+        var bw = Math.max(2, bx1 - bx0 - 2);
+        g.fillStyle = '#6b5a14'; g.fillRect(bx0 + 1, cy0 + 4, bw, CH_H - 8);
+        g.fillStyle = '#ffd23d'; g.fillRect(bx0 + 1, cy0 + 4, 2, CH_H - 8);
+        g.save(); g.beginPath(); g.rect(bx0 + 1, cy0 + 4, bw, CH_H - 8); g.clip();
+        g.fillStyle = '#fff4c2'; g.fillText(tr2 ? tr2(c0.name, semi) : c0.name, bx0 + 7, cy0 + CH_H / 2);
+        g.restore();
+      }
+            g.restore();
     }
 
     // voice cue flags

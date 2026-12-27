@@ -45,6 +45,7 @@
   function settingsOf(p) {
     return { countInBars: p.countInBars, trimStart: p.trimStart || 0, trimEnd: p.trimEnd || 0, clickVolume: p.clickVolume, songVolume: p.songVolume, voiceVolume: p.voiceVolume, speed: p.speed || 1, pitch: p.pitch || 0, clickPan: p.clickPan, songPan: p.songPan, voicePan: p.voicePan };
   }
+  function chordsOf(p) { return (p.chords || []).map(function (c) { return { bar: c.bar, beat: c.beat, name: c.name }; }); }
   function skipsOf(p) { return (p.skips || []).map(function (k) { return { id: k.id, from: k.from, to: k.to, fade: k.fade, tracks: (k.tracks || []).slice() }; }); }
   function trackSettingsOf(ts) { return { id: ts.id, name: ts.name, offsetSec: ts.offsetSec, pitch: ts.pitch, volume: ts.volume, mute: ts.mute, pan: ts.pan }; }
   function cuesOf(p) { return (p.cues || []).map(function (c) { return { bar: c.bar, label: c.label, lead: c.lead, style: c.style, custom: c.custom || undefined }; }); }
@@ -70,14 +71,14 @@
         return o;
       }),
       cues: cuesOf(p),
-      skips: skipsOf(p),
+      skips: skipsOf(p), chords: chordsOf(p), chordText: typeof p.chordText === 'string' ? p.chordText.slice(0, 20000) : undefined,
       sections: sectionsOf(p)
     };
   };
 
   // The project as a plain description without any audio (used for setlist files, where the audio travels as separate files).
   IO.projectData = function (p, songRef) {
-    return { app: APP_ID, version: 1, song: songRef || null, settings: settingsOf(p), tracks: (p.tracks || []).map(trackSettingsOf), cues: cuesOf(p), skips: skipsOf(p), sections: sectionsOf(p) };
+    return { app: APP_ID, version: 1, song: songRef || null, settings: settingsOf(p), tracks: (p.tracks || []).map(trackSettingsOf), cues: cuesOf(p), skips: skipsOf(p), chords: chordsOf(p), chordText: typeof p.chordText === 'string' ? p.chordText.slice(0, 20000) : undefined, sections: sectionsOf(p) };
   };
 
   IO.parseProject = function (text) {

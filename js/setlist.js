@@ -459,7 +459,7 @@
       // use all the height that is left below the transport row
       var top = $('wfScroll').getBoundingClientRect().top + (root.pageYOffset || 0);
       var avail = root.innerHeight - top - 56;                 // panel padding and margin, page padding, a little air
-      W().mainH = Math.max(170, Math.min(900, Math.floor(avail / (1 + n / 3))));
+      W().mainH = Math.max(170, Math.min(900, Math.floor(avail / (1 + n / 4))));
     } else W().mainH = 0;
     W().refresh();
   }

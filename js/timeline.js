@@ -85,6 +85,7 @@
       voiceVolume: 1,
       cues: [],
       skips: [],
+      chords: [], chordText: '',
       sections: [normalizeSection({ toEnd: true })]
     };
   }
@@ -109,6 +110,7 @@
       voiceVolume: isFinite(+st.voiceVolume) && st.voiceVolume !== undefined && st.voiceVolume !== null ? clamp(+st.voiceVolume, 0, 1) : 1,
       cues: (Array.isArray(raw.cues) ? raw.cues : []).map(normalizeCue).filter(Boolean),
       skips: (Array.isArray(raw.skips) ? raw.skips : []).map(normalizeSkip).filter(Boolean).slice(0, 64),
+      chords: normalizeChords(raw.chords), chordText: typeof raw.chordText === 'string' ? raw.chordText.slice(0, 20000) : '',
       sections: secs
     };
   }
@@ -125,6 +127,19 @@
       from: from, to: to, fade: fade,
       tracks: Array.isArray(raw.tracks) ? raw.tracks.filter(function (x) { return typeof x === 'string'; }).slice(0, 16) : []
     };
+  }
+
+  // Chords are only shown on screen: { bar (1 = first bar), beat (1-based, halves allowed), name }, sorted by position.
+  function normalizeChord(c) {
+    if (!c || typeof c !== 'object') return null;
+    var bar = Math.round(+c.bar), beat = Math.round((+c.beat || 1) * 2) / 2, name = String(c.name === undefined || c.name === null ? '' : c.name).trim().slice(0, 16);
+    if (!isFinite(bar) || bar < 1 || bar > 5000 || !isFinite(beat) || beat < 1 || beat > 32 || !name) return null;
+    return { bar: bar, beat: beat, name: name };
+  }
+  function normalizeChords(list) {
+    var l = (Array.isArray(list) ? list : []).map(normalizeChord).filter(Boolean).slice(0, 2000);
+    l.sort(function (a, b) { return a.bar - b.bar || a.beat - b.beat; });
+    return l;
   }
 
   function normalizeCue(c) {
@@ -305,6 +320,26 @@
     return best;
   }
 
+  // Song time of beat `beat` (1-based) of global bar `bar`.
+  function chordTime(tl, project, bar, beat) {
+    var n = barBeatCount(tl, project, bar);
+    return barPosTime(tl.starts, tl.bars, tl.barSecs, bar + (beat - 1) / n);
+  }
+  // The bar and beat (to the nearest half beat) at song time t.
+  function barBeatAt(tl, project, t) {
+    var g = 1, best = { bar: 1, beat: 1 };
+    for (var i = 0; i < tl.bars.length; i++) {
+      for (var b = 0; b < tl.bars[i]; b++, g++) {
+        var s = tl.starts[i] + b * tl.barSecs[i];
+        if (t >= s - 1e-6) {
+          var n = barBeatCount(tl, project, g), bd = tl.barSecs[i] / n, k = Math.round((t - s) / bd * 2) / 2;
+          best = k >= n ? { bar: g + 1, beat: 1 } : { bar: g, beat: 1 + Math.max(0, k) };
+        }
+      }
+    }
+    return best;
+  }
+
   function normWord(s) { return String(s).toLowerCase().replace(/[-_]+/g, ' ').replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim(); }
 
   // Splits a label into clip keys, e.g. "Pre-chorus" -> ['pre chorus'], "Hit and Drop" -> ['hit','and','drop'].
@@ -417,7 +452,7 @@
   }
 
   CT.tl = {
-    totalBars: totalBars, barBeatCount: barBeatCount, prefillCustom: prefillCustom, barStart: barStart, barAt: barAt, parseLabel: parseLabel, voiceEvents: voiceEvents, normalizeCue: normalizeCue,
+    totalBars: totalBars, barBeatCount: barBeatCount, prefillCustom: prefillCustom, barStart: barStart, barAt: barAt, parseLabel: parseLabel, voiceEvents: voiceEvents, normalizeCue: normalizeCue, normalizeChords: normalizeChords, chordTime: chordTime, barBeatAt: barBeatAt,
     KINDS: KINDS, DENS: DENS, clamp: clamp,
     defaultBeat: defaultBeat, cleanPattern: cleanPattern,
     normalizeSection: normalizeSection, normalizeTrack: normalizeTrack, MAX_TRACKS: MAX_TRACKS, newProject: newProject, normalizeProject: normalizeProject,

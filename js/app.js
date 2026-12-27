@@ -108,6 +108,7 @@
     updateReadouts();
     updateTrimUI();
     if (skipListStale()) renderSkips();
+    if (CT.chords) CT.chords.onProject();
     W.refresh();
     saveLocal();
   }
@@ -1252,7 +1253,7 @@
 
   // What the setlist (js/setlist.js) needs from this file.
   CT.app = {
-    setMsg: setMsg, fmtTime: fmtTime, adopt: adoptPrepared, snapshot: snapshotCurrent,
+    setMsg: setMsg, fmtTime: fmtTime, saved: saveLocal, adopt: adoptPrepared, snapshot: snapshotCurrent,
     onChange: function (fn) { changeHook = fn; },
     hasLoadedSong: function () { return !!A.song || S.project.tracks.length > 0; }
   };

@@ -245,3 +245,14 @@ body.perf { padding-bottom: 16px; }
 .rtbl th.il.live .vu i { background: #8fd68f; }
 .rtbl td.trim { text-align: left; padding-left: 12px; white-space: nowrap; color: var(--muted); font-size: 0.78rem; }
 .rtbl td.trim input { width: 3.8em; padding: 3px 4px; }
+
+/* ---- chord display ---- */
+.wf-frame { position: relative; }
+.chordov { position: absolute; top: 12px; right: 0; bottom: 0; width: clamp(150px, 15%, 230px); background: rgba(12, 14, 18, 0.80); border-left: 2px solid #2c313b; border-radius: 0 8px 8px 0; overflow: hidden; pointer-events: none; z-index: 3; }
+.chordov.empty { display: none; }
+.chordov .chlab { position: absolute; left: 0; right: 0; top: 7px; text-align: center; font-size: 0.7rem; letter-spacing: 0.18em; color: var(--muted); }
+.chordov .chlab.chlabnow { top: auto; bottom: 8px; }
+.chcard { position: absolute; left: 10px; right: 10px; top: 0; display: flex; align-items: center; justify-content: center; border-radius: 12px; font-weight: 800; white-space: nowrap; will-change: transform; }
+.chcard.now { background: var(--accent); color: #14161a; box-shadow: 0 0 0 2px rgba(255, 210, 61, 0.35); }
+.chcard.next { background: rgb(32, 88, 84); color: #e6fffb; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5); }
+.chordtext { width: 100%; font: 0.95rem ui-monospace, Consolas, monospace; background: #101216; color: var(--text); border: 1px solid #2c313b; border-radius: 8px; padding: 10px; resize: vertical; }
