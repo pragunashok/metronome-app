@@ -176,6 +176,7 @@
     onProject();
     root.requestAnimationFrame(frame);
   }
-  CT.chords = { transpose: transpose, onProject: onProject, parse: parse, toText: toText };
+  function setText(t) { $('chordText').value = t; fromText(); }
+  CT.chords = { setText: setText, transpose: transpose, onProject: onProject, parse: parse, toText: toText };
   wire();
 })(typeof window !== 'undefined' ? window : globalThis);

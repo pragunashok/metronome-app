@@ -435,6 +435,18 @@
       </div>
     </div>
     <div class="cbody">
+      <details class="chorddet" id="chordDet">
+        <summary>Detect chords from the audio (makes a draft)</summary>
+        <div class="hint">Tick what to listen to. Best result: load the stems (drums, bass, other, vocals) as backing tracks, then tick <b>other</b> (guitar and keys) and <b>bass</b>, and leave drums and vocals unticked. The slider sets how much each source counts.</div>
+        <div id="cdSources"></div>
+        <div class="row tight" style="margin-top:6px">
+          <label class="inline"><input type="checkbox" id="cdKey" checked> prefer the chords of the song's key</label>
+          <label class="inline"><input type="checkbox" id="cdSev"> also look for 7th chords</label>
+          <label class="inline">change chords <span class="hint" style="margin:0">rarely</span> <input type="range" id="cdChange" min="1" max="5" value="3" style="width:8em"> <span class="hint" style="margin:0">often</span></label>
+          <button id="cdRun">Detect chords</button>
+          <span class="hint" id="cdMsg" style="margin:0"></span>
+        </div>
+      </details>
       <textarea id="chordText" class="chordtext" rows="8" spellcheck="false" placeholder="1 Am&#10;3 F&#10;5 C&#10;5:3 G&#10;7:2.5 Em"></textarea>
       <div class="hint warn" id="chordErr"></div>
       <div class="row tight" style="margin-top:8px">
@@ -463,5 +475,6 @@
 <script src="js/setlist.js"></script>
 <script src="js/routing.js"></script>
 <script src="js/chords.js"></script>
+<script src="js/chorddetect.js"></script>
 </body>
 </html>
