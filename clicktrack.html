@@ -435,6 +435,36 @@
       </div>
     </div>
     <div class="cbody">
+      <div class="cctools">
+        <button id="chartUndo" title="Undo the last change (Ctrl+Z)">&#8630; Undo</button>
+        <button id="chartRedo" title="Redo (Ctrl+Y)">Redo &#8631;</button>
+        <span class="csep"></span>
+        <button id="chartCopy" title="Copy the selected bars (Ctrl+C)">Copy</button>
+        <button id="chartCut" title="Cut the selected bars (Ctrl+X)">Cut</button>
+        <button id="chartPaste" title="Paste at the selected bar (Ctrl+V)">Paste</button>
+        <button id="chartDelete" title="Clear the chords of the selected bars (Delete)">Clear beats</button>
+        <span class="csep"></span>
+        <button id="chartRepeat" title="Repeat the selected bars straight after themselves">Repeat&hellip;</button>
+        <button id="chartShift" title="Move the chords of the selected bars earlier or later">Move selection&hellip;</button>
+        <button id="chartShiftFrom" title="Make room (or close a gap): move every chord from the selected bar onward">Move from here&hellip;</button>
+        <span class="csep"></span>
+        <select id="chartSelPart" title="Select the bars of a labelled part (from the voice cue labels)"><option value="">Select a part&hellip;</option></select>
+        <select id="chartPastePart" title="Copy the chords of a labelled part to the selected beat"><option value="">Paste a part here&hellip;</option></select>
+        <label class="inline">bars per row <select id="chartPerRow"><option value="fit">fit</option><option>2</option><option>4</option><option selected>8</option><option>12</option><option>16</option><option>24</option><option>32</option><option>48</option><option>64</option></select></label>
+      </div>
+      <div class="row tight" style="margin:4px 0"><span class="hint" id="chartSelInfo" style="margin:0">No beats selected</span><span class="hint" id="chartMsg" style="margin:0"></span></div>
+      <div id="chordChart" class="cchart" tabindex="0"></div>
+      <div class="hint">One cell per beat; a chord lasts until the next one, so you only type where the chord changes. Click a beat and type its chord. Right / Left (or Enter / Tab) = next / previous beat, Ctrl+Right / Ctrl+Left = next / previous bar (add Shift to select). Click a bar number to select the whole bar. Shift+click, Ctrl+click or drag to select beats, then Copy and Paste them anywhere (click the target beat first). Press Esc to leave the box, then Ctrl+C / X / V / Z / Delete work on the selection. Typing "A,D,A,E" (commas, no spaces) in a beat puts one chord on that beat in each of the next bars. Select several beats and press Ctrl+V to paste into exactly those beats; press Ctrl+V again to fill the next block of the same length, and again for the one after. The player follows you as you move with the keys. Space always plays or pauses, even in a chord box. Double-click a beat to play from there. Ctrl + mouse wheel over the chart makes the beats wider or narrower (Ctrl+0 or changing "bars per row" resets it).</div>
+      <div class="row tight" style="margin-top:8px">
+        <label class="inline" title="How many seconds before a chord change the next chord starts moving down">next chord starts moving <input type="number" id="chordWin" min="1" max="12" step="0.5" style="width:4.5em"> s early</label>
+        <label class="inline" title="If the chord change looks early or late against what you hear, shift it here (positive = later)">timing <input type="number" id="chordOff" min="-500" max="500" step="10" style="width:5em"> ms</label>
+      </div>
+      <details class="chordtextbox" id="chordTextBox" open>
+        <summary>Text (the same chords as writing)</summary>
+        <textarea id="chordText" class="chordtext" rows="8" spellcheck="false" placeholder="1 Am&#10;3 F&#10;5 C&#10;5:3 G&#10;7:2.5 Em"></textarea>
+      <div class="hint warn" id="chordErr"></div>
+        <div class="hint">One chord per line, or several separated by commas: "5 C, 6 G, 7:3 Am" (bar, then chord; "5:3" is beat 3 of bar 5, "7:2.5" the "and" of beat 2). A run of bars is written "12: A D A E A D A E Bm D Bm E": one word per bar from bar 12, "-" keeps the chord, "(A E)" puts two chords in a bar and "(A . E .)" places them per beat. "58: =12..27" copies the chords of bars 12 to 27 so they start at bar 58. "//" starts a comment. The chord stays until the next one. Bars count from the first bar of the first section, like the voice cues, so the chords follow the song if you change the tempo. The chords are only shown on screen (overlay, chord lane and this chart): they are never heard and are not part of the MP3 export. A chord inside a skipped part is passed over.</div>
+      </details>
       <details class="chorddet" id="chordDet">
         <summary>Detect chords from the audio (makes a draft)</summary>
         <div class="hint">Tick what to listen to. Best result: load the stems (drums, bass, other, vocals) as backing tracks, then tick <b>other</b> (guitar and keys) and <b>bass</b>, and leave drums and vocals unticked. The slider sets how much each source counts.</div>
@@ -447,13 +477,6 @@
           <span class="hint" id="cdMsg" style="margin:0"></span>
         </div>
       </details>
-      <textarea id="chordText" class="chordtext" rows="8" spellcheck="false" placeholder="1 Am&#10;3 F&#10;5 C&#10;5:3 G&#10;7:2.5 Em"></textarea>
-      <div class="hint warn" id="chordErr"></div>
-      <div class="row tight" style="margin-top:8px">
-        <label class="inline" title="How many seconds before a chord change the next chord starts moving down">next chord starts moving <input type="number" id="chordWin" min="1" max="12" step="0.5" style="width:4.5em"> s early</label>
-        <label class="inline" title="If the chord change looks early or late against what you hear, shift it here (positive = later)">timing <input type="number" id="chordOff" min="-500" max="500" step="10" style="width:5em"> ms</label>
-      </div>
-      <div class="hint">One chord per line, or several on a line separated by commas ("5 C, 6 G, 7:3 Am"): the bar, then the chord name. Add a beat after a colon for a change in the middle of a bar: "5:3 G" is beat 3 of bar 5, "7:2.5 Em" is the "and" of beat 2. The chord stays until the next line. Bars count from the first bar of the first section, like the voice cues, so the chords follow the song if you change the tempo. The chords are only shown on screen (the overlay on the right of the track view): they are never heard and are not part of the MP3 export. A chord inside a skipped part is passed over.</div>
     </div>
   </section>
 
@@ -475,6 +498,7 @@
 <script src="js/setlist.js"></script>
 <script src="js/routing.js"></script>
 <script src="js/chords.js"></script>
+<script src="js/chordchart.js"></script>
 <script src="js/chorddetect.js"></script>
 </body>
 </html>

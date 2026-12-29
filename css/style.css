@@ -264,3 +264,48 @@ body.perf { padding-bottom: 16px; }
 .cdrow .cdname { min-width: 9em; }
 .cdrow input[type=range] { width: 12em; }
 .cdrow .cdval { width: 3em; color: var(--muted); font-size: 0.85rem; }
+
+/* ---- chord chart ---- */
+.cctools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 4px; }
+.cctools .csep { width: 1px; height: 22px; background: #2c313b; margin: 0 4px; }
+.cchart { max-height: 420px; overflow-y: auto; background: #101216; border: 1px solid #2c313b; border-radius: 8px; padding: 6px; outline: none; }
+.cchart:focus { border-color: #4a5160; }
+.csec { font-size: 0.72rem; letter-spacing: 0.05em; color: var(--muted); margin: 8px 2px 4px; text-transform: uppercase; }
+.csec:first-child { margin-top: 2px; }
+.crow { display: flex; gap: 3px; margin-bottom: 3px; }
+.cbar { box-sizing: border-box; background: #171a20; border: 1px solid #262b34; border-radius: 6px; padding: 2px 5px 4px; min-height: 46px; cursor: pointer; user-select: none; overflow: hidden; }
+.cbar:hover { border-color: #3b4252; }
+.cbar.sel { border-color: var(--accent); background: #232015; }
+.cbar.curbar { box-shadow: inset 0 -3px 0 #58b36a; }
+.cbarno { font-size: 0.62rem; color: var(--muted); display: flex; gap: 5px; align-items: baseline; white-space: nowrap; }
+.cbarlab { color: #5fd0c8; font-size: 0.62rem; max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
+.cchips { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 1px; }
+.cchip { font-weight: 700; font-size: 1.02rem; color: #ffe27a; border-radius: 4px; padding: 0 3px; white-space: nowrap; }
+.cchip sub { font-size: 0.6rem; color: var(--muted); margin-left: 1px; }
+.cchip.now { background: var(--accent); color: #14161a; }
+.cchip.now sub { color: #4a3d10; }
+.cedit { display: flex; gap: 3px; margin-top: 2px; }
+.cin { box-sizing: border-box; flex: 1 1 0; min-width: 0; width: 100%; font: 700 0.95rem system-ui, sans-serif; background: #0c0e12; color: var(--text); border: 1px solid #3b4252; border-radius: 4px; padding: 3px 4px; text-align: center; }
+.cin:focus { border-color: var(--accent); outline: none; }
+.chalf { font-size: 0.62rem; color: var(--muted); margin-top: 2px; }
+.chordtextbox { margin-top: 10px; }
+.chordtextbox summary { cursor: pointer; font-weight: 600; margin-bottom: 6px; }
+
+/* chord chart: beat view */
+.crow { display: grid; gap: 0; margin-bottom: 14px; padding-top: 14px; }
+.cbeat { position: relative; box-sizing: border-box; height: 40px; background: #171a20; border-top: 1px solid #262b34; border-bottom: 1px solid #262b34; border-left: 1px dotted #262b34; cursor: pointer; user-select: none; }
+.cbeat.first { border-left: 2px solid #4a5263; }
+.cbeat:hover { background: #1d2129; }
+.cbeat.sel { background: #3a3316; outline: 1px solid var(--accent); outline-offset: -1px; z-index: 2; }
+.cbeat.curbeat { box-shadow: inset 0 -3px 0 #58b36a; }
+.cbn { position: absolute; left: 2px; top: -13px; font-size: 0.62rem; color: var(--muted); white-space: nowrap; cursor: pointer; z-index: 3; }
+.cbn em { font-style: normal; color: #5fd0c8; margin-left: 5px; }
+.cblock { position: absolute; top: 3px; bottom: 3px; box-sizing: border-box; padding: 0 4px; background: #2a2f3a; color: #ffe27a; font-weight: 700; font-size: 0.95rem; line-height: 32px; border-radius: 4px; overflow: hidden; white-space: nowrap; pointer-events: none; z-index: 1; }
+.cblock.cont { background: #232833; color: #b9a84f; }
+.cblock.now { background: var(--accent); color: #14161a; }
+.cblock sub { font-size: 0.6rem; color: var(--muted); margin-left: 2px; }
+.cbeat .cin { position: absolute; inset: 3px 1px; width: auto; z-index: 4; height: auto; padding: 0 2px; }
+
+.cchart { overflow-x: auto; }
+
+.cchart { position: relative; }

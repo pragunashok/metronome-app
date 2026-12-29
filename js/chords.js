@@ -14,30 +14,112 @@
     return (list || []).map(function (c) { return (c.beat === 1 ? c.bar : c.bar + ':' + c.beat) + ' ' + c.name; }).join('\n');
   }
   // Parses the text; returns { chords, errors }.
+  // Forms (separated by commas or new lines, "//" starts a comment):
+  //   5 Am           bar 5     5:3 G   beat 3 of bar 5     7:2.5 Em   the "and" of beat 2
+  //   12: A D A E    a run: one bar per word from bar 12 ("-" = keep the chord, "(A E)" = two chords in the bar, "(A . E .)" = per beat)
+  //   58: =12..27    copy the chords of bars 12 to 27 so they start at bar 58
+  function beatsOf(bar) { return S.tl ? TL.barBeatCount(S.tl, S.project, bar) : 4; }
+  function splitItems(s) {
+    var items = [], cur = '', d = 0, i, ch;
+    for (i = 0; i < s.length; i++) { ch = s[i]; if (ch === '(') d++; else if (ch === ')') d = Math.max(0, d - 1); if (ch === ',' && d === 0) { items.push(cur); cur = ''; } else cur += ch; }
+    items.push(cur);
+    return items;
+  }
+  function evenBeat(i, k, n) { return k === n ? i + 1 : 1 + Math.round(i * n / k * 2) / 2; }
   function parse(text) {
-    var out = [], errs = [];
+    var out = [], errs = [], total = S.tl ? TL.totalBars(S.tl) : 0;
     String(text).split(/\r?\n/).forEach(function (full, i) {
-     full.replace(/\/\/.*$/, '').replace(/^\s*#.*$/, '').split(',').forEach(function (part) {
-      var line = part;
-      var raw = line.trim();
-      if (!raw) return;
-      var m = /^(\d+)(?::(\d+(?:\.\d+)?))?\s+(\S.*)$/.exec(raw);
-      if (!m) { errs.push('Line ' + (i + 1) + ': start with a bar number, then the chord (for example "5 Am" or "5:3 G").'); return; }
-      var bar = +m[1], beat = m[2] === undefined ? 1 : +m[2], name = m[3].trim();
-      if (bar < 1) { errs.push('Line ' + (i + 1) + ': bars start at 1.'); return; }
-      if (beat < 1 || Math.abs(beat * 2 - Math.round(beat * 2)) > 1e-9) { errs.push('Line ' + (i + 1) + ': the beat must be 1 or more, in steps of 0.5.'); return; }
-      if (name.length > 16) { errs.push('Line ' + (i + 1) + ': the chord name is too long (16 characters at most).'); return; }
-      if (S.tl) {
-        if (bar > TL.totalBars(S.tl)) { errs.push('Line ' + (i + 1) + ': the song has only ' + TL.totalBars(S.tl) + ' bars, so bar ' + bar + ' is not played.'); }
-        else {
-          var n = TL.barBeatCount(S.tl, S.project, bar);
-          if (beat >= n + 1) { errs.push('Line ' + (i + 1) + ': bar ' + bar + ' has only ' + n + ' beats.'); return; }
+      var ln = 'Line ' + (i + 1) + ': ';
+      var s = full.replace(/\/\/.*$/, '');
+      if (/^\s*#/.test(s)) return;
+      splitItems(s).forEach(function (part) {
+        var raw = part.trim(), m;
+        if (!raw) return;
+        if ((m = /^(\d+)\s*:\s*=\s*(\d+)\s*\.\.\s*(\d+)$/.exec(raw))) {
+          var dst = +m[1], a = +m[2], b = +m[3];
+          if (a < 1 || b < a) { errs.push(ln + 'in "' + raw + '" the first bar must come before the last.'); return; }
+          var clip = out.filter(function (c) { return c.bar >= a && c.bar <= b; }).map(function (c) { return { rel: c.bar - a, beat: c.beat, name: c.name }; });
+          var span = b - a + 1, last = dst + span - 1;
+          out = out.filter(function (c) { return c.bar < dst || c.bar > last; });
+          var cut = 0;
+          clip.forEach(function (c) { var nb = dst + c.rel; if (total && nb > total) { cut++; return; } out.push({ bar: nb, beat: c.beat, name: c.name }); });
+          if (cut) errs.push(ln + cut + ' chord(s) of "' + raw + '" fall after the last bar and were left out.');
+          return;
         }
-      }
-      out.push({ bar: bar, beat: beat, name: name });
-     });
+        if ((m = /^(\d+):\s+(\S.*)$/.exec(raw))) {
+          var start = +m[1], toks = m[2].match(/\([^)]*\)|\S+/g) || [], bad = false;
+          toks.forEach(function (t, k) {
+            if (bad) return;
+            var bar = start + k;
+            if (bar < 1 || (total && bar > total)) { errs.push(ln + 'the run starting at bar ' + start + ' goes past the last bar (' + total + ').'); bad = true; return; }
+            if (t === '-' || t === '%' || t === '.') return;
+            var names = t.charAt(0) === '(' ? t.replace(/^\(|\)$/g, '').trim().split(/\s+/).filter(Boolean) : [t];
+            var n = beatsOf(bar);
+            if (names.length > n) { errs.push(ln + 'bar ' + bar + ' has only ' + n + ' beats, but ' + names.length + ' chords were given.'); return; }
+            names.forEach(function (nm, j) {
+              if (nm === '-' || nm === '.' || nm === '%') return;
+              if (nm.length > 16) { errs.push(ln + 'the chord name "' + nm + '" is too long (16 characters at most).'); return; }
+              out.push({ bar: bar, beat: names.length === 1 ? 1 : evenBeat(j, names.length, n), name: nm });
+            });
+          });
+          return;
+        }
+        m = /^(\d+)(?::(\d+(?:\.\d+)?))?\s+(\S.*)$/.exec(raw);
+        if (!m) { errs.push(ln + 'start with a bar number, then the chord (for example "5 Am" or "5:3 G"), or "12: A D A E" for a run of bars.'); return; }
+        var bar = +m[1], beat = m[2] === undefined ? 1 : +m[2], name = m[3].trim();
+        if (bar < 1) { errs.push(ln + 'bars start at 1.'); return; }
+        if (beat < 1 || Math.abs(beat * 2 - Math.round(beat * 2)) > 1e-9) { errs.push(ln + 'the beat must be 1 or more, in steps of 0.5.'); return; }
+        if (name.length > 16) { errs.push(ln + 'the chord name is too long (16 characters at most).'); return; }
+        if (S.tl) {
+          if (bar > total) { errs.push(ln + 'the song has only ' + total + ' bars, so bar ' + bar + ' is not played.'); return; }
+          var nb = beatsOf(bar);
+          if (beat >= nb + 1) { errs.push(ln + 'bar ' + bar + ' has only ' + nb + ' beats.'); return; }
+        }
+        out.push({ bar: bar, beat: beat, name: name });
+      });
     });
-    return { chords: TL.normalizeChords(out), errors: errs };
+    // a later entry for the same bar and beat wins
+    var seen = {}, res = [];
+    for (var q = out.length - 1; q >= 0; q--) { var key = out[q].bar + ':' + out[q].beat; if (!seen[key]) { seen[key] = 1; res.push(out[q]); } }
+    return { chords: TL.normalizeChords(res.reverse()), errors: errs };
+  }
+
+  // The compact text form of a chord list: runs of bars, one word per bar.
+  function compactText(list) {
+    var chords = TL.normalizeChords(list);
+    if (!chords.length) return '';
+    var byBar = {}, bars = [], lines = [], run = null, cues = {};
+    chords.forEach(function (c) { if (!byBar[c.bar]) { byBar[c.bar] = []; bars.push(c.bar); } byBar[c.bar].push(c); });
+    (S.project.cues || []).forEach(function (c) { if (c.label && !cues[c.bar]) cues[c.bar] = c.label; });
+    function flush() { if (run && run.toks.length) lines.push(run.start + ': ' + run.toks.join(' ') + (cues[run.start] ? '   // ' + cues[run.start] : '')); run = null; }
+    function token(cs, n) {
+      if (cs.length === 1 && cs[0].beat === 1) return cs[0].name;
+      var ok = true; cs.forEach(function (c, i) { if (c.beat !== evenBeat(i, cs.length, n)) ok = false; });
+      if (ok && cs.length > 1) return '(' + cs.map(function (c) { return c.name; }).join(' ') + ')';
+      var arr = []; for (var i = 0; i < n; i++) arr.push('.');
+      cs.forEach(function (c) { arr[c.beat - 1] = c.name; });
+      return '(' + arr.join(' ') + ')';
+    }
+    bars.forEach(function (b) {
+      var cs = byBar[b], n = beatsOf(b);
+      var plain = cs.every(function (c) { return c.beat === Math.floor(c.beat) && c.beat <= n && !/[\s()]/.test(c.name) && c.name !== '-' && c.name !== '.' && c.name !== '%'; });
+      if (!plain) { flush(); lines.push(cs.map(function (c) { return b + (c.beat === 1 ? '' : ':' + c.beat) + ' ' + c.name; }).join(', ')); return; }
+      var gap = run ? b - run.end - 1 : 0;
+      if (!run || gap > 6 || run.toks.length + gap + 1 > 16) { flush(); run = { start: b, toks: [], end: b - 1 }; gap = 0; }
+      for (var g = 0; g < gap; g++) run.toks.push('-');
+      run.toks.push(token(cs, n)); run.end = b;
+    });
+    flush();
+    return lines.join('\n');
+  }
+  // Replaces the chords (used by the chart): keeps the text box, the overlay and the lane in step.
+  function apply(list) {
+    S.project.chords = TL.normalizeChords(list);
+    var t = compactText(S.project.chords);
+    $('chordText').value = t; S.project.chordText = t; lastText = t;
+    showErrors([]); countText(); CT.app.saved();
+    if (CT.wave) CT.wave.draw();
+    if (CT.chart) CT.chart.render();
   }
 
   // ---------- the panel ----------
@@ -53,6 +135,7 @@
     lastText = $('chordText').value;
     countText(); CT.app.saved();
     if (CT.wave) CT.wave.draw();
+    if (CT.chart) CT.chart.render();
   }
   var timer = null;
   // called when another song/project was loaded or the tempo map changed
@@ -67,6 +150,7 @@
     showErrors(r.errors);
     countText();
     if (CT.wave) CT.wave.draw();
+    if (CT.chart) CT.chart.render();
   }
 
   // ---------- the overlay ----------
@@ -81,7 +165,7 @@
       if (c.bar > total) return;
       var t = TL.chordTime(tl, S.project, c.bar, c.beat), et = TL.edited(tl, t);
       if (evs.length && Math.abs(evs[evs.length - 1].et - et) < 1e-6) evs.pop();     // chords inside a skipped part: the last one is in effect at the join
-      evs.push({ name: c.name, t: t, et: et });
+      evs.push({ name: c.name, t: t, et: et, bar: c.bar, beat: c.beat });
     });
     return evs;
   }
@@ -105,6 +189,15 @@
   function sizeName(el, name, ch) {
     var n = name.length, f = n <= 3 ? 0.62 : n <= 5 ? 0.5 : n <= 8 ? 0.38 : 0.3;
     el.style.fontSize = Math.round(ch * f) + 'px';
+  }
+  // the chord that is sounding now (for the chart): { cur, pos }
+  function heard() {
+    var tl = S.tl, list = events();
+    if (!tl || !list.length) return { cur: null };
+    var playing = A.playing, pos = playing ? A.currentPos() : A.playhead, speed = A.speed || 1, lat = 0;
+    if (playing && A.ctx) lat = isFinite(A.ctx.outputLatency) && A.ctx.outputLatency > 0 ? A.ctx.outputLatency : (A.ctx.baseLatency || 0) + 0.01;
+    var pe = TL.edited(tl, pos) - (playing ? lat + off / 1000 : 0) * speed, i = lastAtOrBefore(list, pe);
+    return { cur: i >= 0 ? list[i] : null, pos: pos, playing: playing };
   }
   function frame() {
     root.requestAnimationFrame(frame);
@@ -177,6 +270,6 @@
     root.requestAnimationFrame(frame);
   }
   function setText(t) { $('chordText').value = t; fromText(); }
-  CT.chords = { setText: setText, transpose: transpose, onProject: onProject, parse: parse, toText: toText };
+  CT.chords = { apply: apply, compactText: compactText, heard: heard, beatsOf: beatsOf, setText: setText, transpose: transpose, onProject: onProject, parse: parse, toText: toText };
   wire();
 })(typeof window !== 'undefined' ? window : globalThis);
