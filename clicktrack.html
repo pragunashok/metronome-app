@@ -43,9 +43,19 @@
       <div class="row tight" style="margin-top:10px">
         <button id="slAddCur" title="Adds the song that is on screen, with its tracks and settings">+ Add current song</button>
         <button id="slAddFiles" title="Add saved project files (.clicktrack.json), several at once">+ Add project files…</button>
-        <input type="file" id="slFile" accept=".json,application/json" multiple hidden>
+        <input type="file" id="slFile" accept=".json,.txt,application/json,text/plain" multiple hidden>
       </div>
-      <div class="dndhint" style="margin-top:3px">or drop .clicktrack.json files onto this panel</div>
+      <div class="dndhint" style="margin-top:3px">or drop .clicktrack.json files (or a setlist .txt) onto this panel</div>
+      <div class="row tight" style="margin-top:6px">
+        <button id="slFolder" title="Choose the folder that holds all your .clicktrack.json songs. The app remembers it, so a setlist text file can name songs from it">Choose clicktracks folder…</button>
+        <span class="hint" id="slFolderName" style="margin:0"></span>
+      </div>
+      <div class="row tight" style="margin-top:4px"><button id="slAllow" hidden></button></div>
+      <details class="hint" style="margin-top:4px"><summary>Setlist text file format</summary>
+        One song per line, in the order you play them. The name can be the file name with or without <code>.clicktrack.json</code>, and capitals don't matter. Blank lines are skipped. A line starting with <code>//</code> or <code>#</code> is a note, and <code>//</code> after a name is a note too.<br>
+        <code>Aithalakadi<br>Kolaveri // crowd favourite<br>// Bulleya (optional)<br>Santhoshakke.clicktrack.json</code><br>
+        Pick this .txt with "Add project files…" and the app loads those songs from the chosen folder.
+      </details>
       <div class="slsave">
         <input type="text" id="slName" placeholder="Setlist name" maxlength="80" aria-label="Setlist name">
         <div class="row tight" style="margin-top:6px">

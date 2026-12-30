@@ -204,10 +204,108 @@
     files = Array.prototype.slice.call(files || []);
     var zips = files.filter(function (f) { return /\.zip$/i.test(f.name); });
     var jsons = files.filter(function (f) { return /\.json$/i.test(f.name); });
-    if (!zips.length && !jsons.length) { APP.setMsg('Add saved project files (.clicktrack.json), or open a .setlist.zip.', 'err'); return Promise.resolve(0); }
+    var lists = files.filter(function (f) { return /\.txt$/i.test(f.name); });
+    if (!zips.length && !jsons.length && !lists.length) { APP.setMsg('Add saved project files (.clicktrack.json), a setlist text file (.txt), or open a .setlist.zip.', 'err'); return Promise.resolve(0); }
     var first = zips.length ? SL.importZip(zips[0]) : Promise.resolve(0);
-    return first.then(function (n) { return jsons.length ? addJsons(jsons).then(function (m) { return n + m; }) : n; });
+    return first.then(function (n) {
+      return lists.length ? SL.addList(lists[0]).then(function (m) { return n + m; }) : n;
+    }).then(function (n) { return jsons.length ? addJsons(jsons).then(function (m) { return n + m; }) : n; });
   };
+
+  // ---------- setlist from a text file + the remembered clicktracks folder ----------
+  // The text file lists the songs of one gig, one per line, in play order. The songs themselves are read from the clicktracks
+  // folder that was chosen once ("Choose clicktracks folder"), so there is only ever one copy of each song.
+  var DIR_DB = 'clicktrack-app', dirHandle = null, pendingList = null;
+  function idb() {
+    return new Promise(function (res, rej) {
+      var rq = root.indexedDB.open(DIR_DB, 1);
+      rq.onupgradeneeded = function () { rq.result.createObjectStore('kv'); };
+      rq.onsuccess = function () { res(rq.result); }; rq.onerror = function () { rej(rq.error); };
+    });
+  }
+  function idbGet(k) { return idb().then(function (db) { return new Promise(function (res) { var r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = function () { res(r.result); }; r.onerror = function () { res(null); }; }); }).catch(function () { return null; }); }
+  function idbSet(k, v) { return idb().then(function (db) { return new Promise(function (res) { var t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = function () { res(true); }; t.onerror = function () { res(false); }; }); }).catch(function () { return false; }); }
+  function folderSupported() { return typeof root.showDirectoryPicker === 'function' && !!root.indexedDB; }
+  function showFolder() {
+    var el = $('slFolderName'); if (!el) return;
+    el.textContent = dirHandle ? 'Folder: ' + dirHandle.name : (folderSupported() ? 'No folder chosen yet' : 'This browser cannot remember a folder (use Chrome or Edge)');
+    $('slFolder').disabled = !folderSupported();
+  }
+  SL.useFolder = function (h) { dirHandle = h; showFolder(); };               // also used by the tests
+  SL.chooseFolder = function () {
+    if (!folderSupported()) { APP.setMsg('Remembering a folder needs Chrome or Edge on https or localhost.', 'err'); return Promise.resolve(false); }
+    return root.showDirectoryPicker({ id: 'clicktracks', mode: 'read' }).then(function (h) {
+      dirHandle = h; idbSet('dir', h); showFolder();
+      APP.setMsg('The app will now read songs from "' + h.name + '". Add a setlist text file to load a gig.', 'ok');
+      var p = pendingList; pendingList = null; clearPendingBtn();
+      return p ? SL.addList(p) : true;
+    }).catch(function (e) { if (!e || e.name !== 'AbortError') APP.setMsg('Could not open that folder: ' + (e && e.message || e), 'err'); return false; });
+  };
+  function clearPendingBtn() { var b = $('slAllow'); if (b) b.hidden = true; }
+  function needAccess(file, why) {
+    pendingList = file;
+    var b = $('slAllow'); if (b) { b.hidden = false; b.textContent = dirHandle ? 'Allow access to "' + dirHandle.name + '" and load the setlist' : 'Choose the clicktracks folder and load the setlist'; }
+    APP.setMsg(why, 'err');
+    return 0;
+  }
+  function hasAccess() {
+    if (!dirHandle) return Promise.resolve(false);
+    if (!dirHandle.queryPermission) return Promise.resolve(true);
+    return dirHandle.queryPermission({ mode: 'read' }).then(function (p) {
+      if (p === 'granted') return true;
+      return dirHandle.requestPermission({ mode: 'read' }).then(function (q) { return q === 'granted'; }, function () { return false; });
+    }, function () { return false; });
+  }
+  // Names in the text file: blank lines are skipped; "//" or "#" at the start of a line is a note; "//" after a name is a note too.
+  SL.parseListText = function (txt) {
+    return String(txt || '').replace(/^\uFEFF/, '').split(/\r?\n/).map(function (l) {
+      l = l.replace(/\s+\/\/.*$/, '').trim();
+      if (!l || /^(\/\/|#)/.test(l)) return '';
+      return l.replace(/^["']|["']$/g, '').trim();
+    }).filter(Boolean);
+  };
+  SL.addList = function (file) {
+    return file.text().then(function (txt) {
+      var names = SL.parseListText(txt);
+      if (!names.length) { APP.setMsg('"' + file.name + '" has no song names in it.', 'err'); return 0; }
+      if (!dirHandle) return needAccess(file, 'Choose your clicktracks folder first, then the setlist can be loaded.');
+      return hasAccess().then(function (ok) {
+        if (!ok) return needAccess(file, 'The browser needs your permission to read the clicktracks folder again.');
+        clearPendingBtn(); pendingList = null;
+        var byLower = {}, filesOut = [], missing = [];
+        var list = [];
+        return (function collect() {
+          var it = dirHandle.entries();
+          return (function next() { return it.next().then(function (r) { if (r.done) return; if (r.value[1].kind === 'file') list.push(r.value[0]); return next(); }); })();
+        })().then(function () {
+          list.forEach(function (n) { byLower[n.toLowerCase()] = n; });
+          var chain = Promise.resolve();
+          names.forEach(function (nm) {
+            var lo = nm.toLowerCase(), real = byLower[lo] || byLower[lo + '.clicktrack.json'] || byLower[lo + '.json'] || byLower[lo.replace(/\.clicktrack\.json$/, '') + '.clicktrack.json'];
+            if (!real) { missing.push(nm); return; }
+            chain = chain.then(function () { return dirHandle.getFileHandle(real); }).then(function (fh) { return fh.getFile(); }).then(function (f) { filesOut.push(f); }).catch(function () { missing.push(nm); });
+          });
+          return chain.then(function () {
+            var nm = $('slName'); if (nm && !nm.value.trim()) nm.value = file.name.replace(/\.setlist\.txt$/i, '').replace(/\.txt$/i, '');
+            return addJsons(filesOut).then(function (n) {
+              if (missing.length) APP.setMsg('Added ' + n + ' song' + (n === 1 ? '' : 's') + ', but these were not found in "' + dirHandle.name + '": ' + missing.join(', '), 'err');
+              return n;
+            });
+          });
+        });
+      });
+    }).catch(function (e) { APP.setMsg('Could not read the setlist file: ' + (e && e.message || e), 'err'); return 0; });
+  };
+  function initFolder() {
+    showFolder();
+    $('slFolder').addEventListener('click', function () { SL.chooseFolder(); });
+    $('slAllow').addEventListener('click', function () {
+      var f = pendingList;
+      if (!dirHandle) { SL.chooseFolder(); return; }
+      if (f) SL.addList(f);
+    });
+    idbGet('dir').then(function (h) { if (h && !dirHandle) { dirHandle = h; showFolder(); } });
+  }
   function addJsons(files) {
     var added = 0, bad = [], chain = Promise.resolve();
     files.forEach(function (f) {
@@ -483,6 +581,7 @@
   // ---------- wiring ----------
   function wire() {
     initDrag();
+    initFolder();
     $('slAddCur').addEventListener('click', addCurrent);
     $('slAddFiles').addEventListener('click', function () { $('slFile').click(); });
     $('slFile').addEventListener('change', function () { SL.addFiles(this.files); this.value = ''; });
