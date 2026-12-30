@@ -48,7 +48,7 @@
     if (cur < 0 || cur >= items.length || !dirty) return;
     var snap = APP.snapshot(), it = items[cur];
     it.project = snap.project; it.songRef = snap.songRef; it.songFile = snap.songFile; it.trackFiles = snap.trackFiles;
-    it.title = titleOf(snap.songRef, it.title);
+    if (!it.keepTitle) it.title = titleOf(snap.songRef, it.title);
     dirty = false; modified = true;
   }
   // Called before the on-screen project is replaced by something that is not from the setlist (Open project).
@@ -311,7 +311,9 @@
     files.forEach(function (f) {
       chain = chain.then(function () { return f.text(); }).then(function (txt) {
         var r = IO.parseProject(txt);
-        items.push(entryFrom(r, f.name));
+        var en = entryFrom(r, f.name);
+        en.title = f.name.replace(/\.clicktrack\.json$/i, '').replace(/\.json$/i, '') || en.title; en.keepTitle = true;   // the project file's name, not the name of the audio file inside it
+        items.push(en);
         added++;
       }).catch(function (e) { bad.push(f.name + ' (' + (e && e.message ? e.message : 'unreadable') + ')'); });
     });
@@ -402,7 +404,7 @@
             });
             return Promise.all(jobs).then(function () {
               var it = entryFrom(r, m.title);
-              if (m.title) it.title = String(m.title);
+              if (m.title) { it.title = String(m.title); it.keepTitle = true; }
               if (m.spoken) it.spoken = String(m.spoken);
               out.push(it);
             });
