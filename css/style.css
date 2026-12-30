@@ -309,3 +309,6 @@ body.perf { padding-bottom: 16px; }
 .cchart { overflow-x: auto; }
 
 .cchart { position: relative; }
+
+/* chord display on: the waveform stops short of it instead of running behind it */
+.wf-frame.withchords .wf-scroll { margin-right: clamp(150px, 15%, 230px); }

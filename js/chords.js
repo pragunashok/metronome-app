@@ -244,7 +244,11 @@
   }
 
   function wire() {
-    ov = $('chordOv'); cardNext = $('chNext'); cardNow = $('chNow'); nameNext = $('chNextName'); nameNow = $('chNowName');
+    ov = $('chordOv');
+    // Make room for the chord display: the waveform gets narrower instead of sitting behind it.
+    var fr = $('wfFrame'), syncRoom = function () { fr.classList.toggle('withchords', !ov.classList.contains('empty') && !ov.classList.contains('vhide')); };
+    if (fr && root.MutationObserver) { new MutationObserver(syncRoom).observe(ov, { attributes: true, attributeFilter: ['class'] }); syncRoom(); }
+    cardNext = $('chNext'); cardNow = $('chNow'); nameNext = $('chNextName'); nameNow = $('chNowName');
     $('chordText').addEventListener('input', function () { root.clearTimeout(timer); timer = root.setTimeout(fromText, 250); });
     $('chordText').addEventListener('blur', function () { root.clearTimeout(timer); fromText(); onProject(); });
     $('chordAdd').addEventListener('click', function () {
