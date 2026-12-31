@@ -42,10 +42,10 @@
     <div class="noperf">
       <div class="row tight" style="margin-top:10px">
         <button id="slAddCur" title="Adds the song that is on screen, with its tracks and settings">+ Add current song</button>
-        <button id="slAddFiles" title="Add saved project files (.clicktrack.json), several at once">+ Add project files…</button>
-        <input type="file" id="slFile" accept=".json,.txt,application/json,text/plain" multiple hidden>
+        <button id="slAddFiles" title="Add one or more saved project files (.clicktrack.json) to the setlist">+ Add project files…</button>
+        <input type="file" id="slFile" accept=".json,application/json" multiple hidden>
       </div>
-      <div class="dndhint" style="margin-top:3px">or drop .clicktrack.json files (or a setlist .txt) onto this panel</div>
+      <div class="dndhint" style="margin-top:3px">or drop .clicktrack.json files onto this panel</div>
       <div class="row tight" style="margin-top:6px">
         <button id="slFolder" title="Choose the folder that holds all your .clicktrack.json songs. The app remembers it, so a setlist text file can name songs from it">Choose clicktracks folder…</button>
         <span class="hint" id="slFolderName" style="margin:0"></span>
@@ -54,16 +54,16 @@
       <details class="hint" style="margin-top:4px"><summary>Setlist text file format</summary>
         One song per line, in the order you play them. The name can be the file name with or without <code>.clicktrack.json</code>, and capitals don't matter. Blank lines are skipped. A line starting with <code>//</code> or <code>#</code> is a note, and <code>//</code> after a name is a note too.<br>
         <code>Aithalakadi<br>Kolaveri // crowd favourite<br>// Bulleya (optional)<br>Santhoshakke.clicktrack.json</code><br>
-        Pick this .txt with "Add project files…" and the app loads those songs from the chosen folder.
+        Open it with "Open setlist…": it replaces the current setlist with those songs, loaded from the chosen folder. "Save setlist…" writes this kind of file for you.
       </details>
       <div class="slsave">
         <input type="text" id="slName" placeholder="Setlist name" maxlength="80" aria-label="Setlist name">
         <div class="row tight" style="margin-top:6px">
-          <button id="slSave" title="Saves the whole setlist (order, settings and all audio) as one .setlist.zip file">Save setlist…</button>
-          <button id="slOpen" title="Opens a .setlist.zip and replaces the current setlist">Open setlist…</button>
-          <input type="file" id="slZip" accept=".zip,application/zip" hidden>
+          <button id="slSave" title="Saves the order of the songs as a small .setlist.txt file (the songs stay in your clicktracks folder). You choose where and what to call it">Save setlist…</button>
+          <button id="slOpen" title="Opens a .setlist.txt file and replaces the current setlist with the songs it names (read from the clicktracks folder)">Open setlist…</button>
+          <input type="file" id="slZip" accept=".txt,text/plain" hidden>
         </div>
-        <div class="dndhint" style="margin-top:3px">or drop a .setlist.zip onto this panel</div>
+        <div class="dndhint" style="margin-top:3px">or drop a .setlist.txt onto this panel</div>
         <div class="hint warn" id="slUnsaved" style="margin:4px 0 0"></div>
       </div>
       <div class="slmode">
@@ -78,6 +78,7 @@
     <ol id="slList" class="sllist"></ol>
     <div class="hint" id="slEmpty">No songs yet. Get a song on screen (load it, or open a project), then press "+ Add current song". Or add saved project files.</div>
     <div class="hint" id="slStatus"></div>
+    <progress id="slProg" max="100" value="0" hidden style="width:100%"></progress>
     <div class="noperf">
       <div class="hint">Drag songs to reorder them. Click one to load it. Edits you make to a song are kept in the setlist when you move to another song. The next song is prepared in the background. The setlist is only kept in this page: save it as a .setlist.zip, and open that file next time.</div>
       <button id="slPerf" class="accent" style="margin-top:10px" title="Hides everything except the setlist, the waveform and the transport">Performance mode</button>
@@ -456,6 +457,7 @@
         <span class="csep"></span>
         <button id="chartRepeat" title="Repeat the selected bars straight after themselves">Repeat&hellip;</button>
         <button id="chartShift" title="Move the chords of the selected bars earlier or later">Move selection&hellip;</button>
+        <button id="chartBreak" title="Start a new line before the bar of the selected beat (press again to remove). Ctrl+Enter does the same">Line break</button>
         <button id="chartShiftFrom" title="Make room (or close a gap): move every chord from the selected bar onward">Move from here&hellip;</button>
         <span class="csep"></span>
         <select id="chartSelPart" title="Select the bars of a labelled part (from the voice cue labels)"><option value="">Select a part&hellip;</option></select>
@@ -464,7 +466,7 @@
       </div>
       <div class="row tight" style="margin:4px 0"><span class="hint" id="chartSelInfo" style="margin:0">No beats selected</span><span class="hint" id="chartMsg" style="margin:0"></span></div>
       <div id="chordChart" class="cchart" tabindex="0"></div>
-      <div class="hint">One cell per beat; a chord lasts until the next one, so you only type where the chord changes. Click a beat and type its chord. Right / Left (or Enter / Tab) = next / previous beat, Ctrl+Right / Ctrl+Left = next / previous bar (add Shift to select). Click a bar number to select the whole bar. Shift+click, Ctrl+click or drag to select beats, then Copy and Paste them anywhere (click the target beat first). Press Esc to leave the box, then Ctrl+C / X / V / Z / Delete work on the selection. Typing "A,D,A,E" (commas, no spaces) in a beat puts one chord on that beat in each of the next bars. Select several beats and press Ctrl+V to paste into exactly those beats; press Ctrl+V again to fill the next block of the same length, and again for the one after. The player follows you as you move with the keys. Space always plays or pauses, even in a chord box. Double-click a beat to play from there. Ctrl + mouse wheel over the chart makes the beats wider or narrower (Ctrl+0 or changing "bars per row" resets it).</div>
+      <div class="hint">One cell per beat; a chord lasts until the next one, so you only type where the chord changes. Click a beat and type its chord. Right / Left (or Enter / Tab) = next / previous beat, Ctrl+Right / Ctrl+Left = next / previous bar (add Shift to select). Click a bar number to select the whole bar. Shift+click, Ctrl+click or drag to select beats, then Copy and Paste them anywhere (click the target beat first). Press Esc to leave the box, then Ctrl+C / X / V / Z / Delete work on the selection. Typing "A,D,A,E" (commas, no spaces) in a beat puts one chord on that beat in each of the next bars. Select several beats and press Ctrl+V to paste into exactly those beats; press Ctrl+V again to fill the next block of the same length, and again for the one after. The player follows you as you move with the keys. Space always plays or pauses, even in a chord box. Ctrl+Enter (or the Line break button) starts a new line before the selected bar, for readability. Double-click a beat to play from there. Ctrl + mouse wheel over the chart makes the beats wider or narrower (Ctrl+0 or changing "bars per row" resets it).</div>
       <div class="row tight" style="margin-top:8px">
         <label class="inline" title="How many seconds before a chord change the next chord starts moving down">next chord starts moving <input type="number" id="chordWin" min="1" max="12" step="0.5" style="width:4.5em"> s early</label>
         <label class="inline" title="If the chord change looks early or late against what you hear, shift it here (positive = later)">timing <input type="number" id="chordOff" min="-500" max="500" step="10" style="width:5em"> ms</label>

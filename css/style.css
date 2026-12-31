@@ -212,7 +212,7 @@ body.perf { padding-bottom: 16px; }
     border-radius: 12px; box-shadow: none; margin: 0; }
   body.perf .app { max-width: none; width: auto; flex: 1; margin-left: 290px; }
 }
-#slPanel.open + #slToggle { display: none !important; }
+@media (max-width: 1699px) { #slPanel.open + #slToggle { display: none !important; } }   /* only the drawer layout hides the button while it is open */
 .slsave { margin-top: 12px; padding-top: 10px; border-top: 1px solid #2c313b; }
 .slsave input[type=text] { width: 100%; box-sizing: border-box; }
 
@@ -312,3 +312,11 @@ body.perf { padding-bottom: 16px; }
 
 /* chord display on: the waveform stops short of it instead of running behind it */
 .wf-frame.withchords .wf-scroll { margin-right: clamp(150px, 15%, 230px); }
+
+/* chord chart: rows wrap to the chosen bars per row and always fit the panel width */
+.cchart { overflow-x: hidden; }
+.crow { width: 100%; box-sizing: border-box; }
+.cblock { text-overflow: ellipsis; }
+.cbeat { min-width: 0; }
+
+.cbn.brk::after { content: ' \21B5'; color: #5fd0c8; }

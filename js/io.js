@@ -46,6 +46,7 @@
     return { countInBars: p.countInBars, trimStart: p.trimStart || 0, trimEnd: p.trimEnd || 0, clickVolume: p.clickVolume, songVolume: p.songVolume, voiceVolume: p.voiceVolume, speed: p.speed || 1, pitch: p.pitch || 0, clickPan: p.clickPan, songPan: p.songPan, voicePan: p.voicePan };
   }
   function chordsOf(p) { return (p.chords || []).map(function (c) { return { bar: c.bar, beat: c.beat, name: c.name }; }); }
+  function breaksOf(p) { return (p.chordBreaks || []).filter(function (b) { return b > 1; }).slice(0, 500); }
   function skipsOf(p) { return (p.skips || []).map(function (k) { return { id: k.id, from: k.from, to: k.to, fade: k.fade, tracks: (k.tracks || []).slice() }; }); }
   function trackSettingsOf(ts) { return { id: ts.id, name: ts.name, offsetSec: ts.offsetSec, pitch: ts.pitch, volume: ts.volume, mute: ts.mute, pan: ts.pan }; }
   function cuesOf(p) { return (p.cues || []).map(function (c) { return { bar: c.bar, label: c.label, lead: c.lead, style: c.style, custom: c.custom || undefined }; }); }
@@ -71,14 +72,14 @@
         return o;
       }),
       cues: cuesOf(p),
-      skips: skipsOf(p), chords: chordsOf(p), chordText: typeof p.chordText === 'string' ? p.chordText.slice(0, 20000) : undefined,
+      skips: skipsOf(p), chords: chordsOf(p), chordBreaks: breaksOf(p), chordText: typeof p.chordText === 'string' ? p.chordText.slice(0, 20000) : undefined,
       sections: sectionsOf(p)
     };
   };
 
   // The project as a plain description without any audio (used for setlist files, where the audio travels as separate files).
   IO.projectData = function (p, songRef) {
-    return { app: APP_ID, version: 1, song: songRef || null, settings: settingsOf(p), tracks: (p.tracks || []).map(trackSettingsOf), cues: cuesOf(p), skips: skipsOf(p), chords: chordsOf(p), chordText: typeof p.chordText === 'string' ? p.chordText.slice(0, 20000) : undefined, sections: sectionsOf(p) };
+    return { app: APP_ID, version: 1, song: songRef || null, settings: settingsOf(p), tracks: (p.tracks || []).map(trackSettingsOf), cues: cuesOf(p), skips: skipsOf(p), chords: chordsOf(p), chordBreaks: breaksOf(p), chordText: typeof p.chordText === 'string' ? p.chordText.slice(0, 20000) : undefined, sections: sectionsOf(p) };
   };
 
   IO.parseProject = function (text) {
@@ -117,24 +118,56 @@
   }
   IO.safeName = safeName;
 
-  function download(blob, filename) {
+  // Saving a file. Chrome and Edge can show a real "Save as" window (choose the folder and the name) whatever the browser's
+  // download settings say; other browsers just download into the Downloads folder, as their settings dictate.
+  // askWhere() shows that window. It needs a fresh click, so call it first thing in the click handler, before any slow work:
+  //   resolves to a file handle, to null (this browser cannot ask: a plain download will be used) or to false (cancelled).
+  var TYPES = {
+    json: { description: 'Click track project', accept: { 'application/json': ['.json'] } },
+    zip: { description: 'Setlist', accept: { 'application/zip': ['.zip'] } },
+    mp3: { description: 'MP3 audio', accept: { 'audio/mpeg': ['.mp3'] } },
+    txt: { description: 'Setlist', accept: { 'text/plain': ['.txt'] } }
+  };
+  IO.askWhere = function (filename) {
+    if (typeof window.showSaveFilePicker !== 'function') return Promise.resolve(null);
+    var ext = (/\.([a-z0-9]+)$/i.exec(filename) || [])[1], t = TYPES[(ext || '').toLowerCase()];
+    return window.showSaveFilePicker({ suggestedName: filename, id: 'clicktrack-save', types: t ? [t] : undefined }).then(function (h) { return h; }, function (e) {
+      if (e && e.name === 'AbortError') return false;
+      return null;                                                   // blocked here (an iframe, no fresh click...): fall back to a download
+    });
+  };
+  function plainDownload(blob, filename) {
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = filename;
     document.body.appendChild(a);
     a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+    return 'download';
+  }
+  // where: a handle from askWhere(), null for a plain download, false when the person cancelled; leave it out to ask now.
+  // Resolves to 'picker' (saved where they chose), 'download', or false (cancelled, nothing saved).
+  function download(blob, filename, where) {
+    var w = where === undefined ? IO.askWhere(filename) : Promise.resolve(where);
+    return w.then(function (h) {
+      if (h === false) return false;
+      if (!h) return plainDownload(blob, filename);
+      return h.createWritable().then(function (ws) { return ws.write(blob).then(function () { return ws.close(); }); }).then(function () { return { name: h.name }; });
+    }).then(function (r) { return r && r.name ? (IO.lastSavedName = r.name, 'picker') : r; });
   }
 
   IO.download = download;
 
   IO.saveProject = function () {
     var A = CT.audio, S = CT.state;
-    var base = safeName(A.song ? A.song.name : (S.songRef && S.songRef.name));
+    var base = S.projectName ? (String(S.projectName).replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim() || 'click track') : safeName(A.song ? A.song.name : (S.songRef && S.songRef.name));   // the name the project was opened with, if it was opened from a file
     var cb = document.getElementById('embedSong');
     var embed = !cb || cb.checked;
     var blob = new Blob([JSON.stringify(IO.projectToJSON(embed), null, embed ? 0 : 2)], { type: 'application/json' });
-    download(blob, base + '.clicktrack.json');
+    return download(blob, base + '.clicktrack.json').then(function (how) {
+      if (how === 'picker' && IO.lastSavedName) S.projectName = IO.lastSavedName.replace(/\.clicktrack\.json$/i, '').replace(/\.json$/i, '') || S.projectName;   // saved under a new name: use that next time
+      return how;
+    });
   };
 
   // Renders everything as set in the project (volumes, pans, offsets, pitches) into a left and a right sample array.
@@ -296,7 +329,11 @@
     });
   };
 
-  IO.exportMp3 = function (kbps, onProgress) {
+  IO.mp3Name = function () {
+    var A = CT.audio, mc = document.getElementById('exportMono'), mono = !!(mc && mc.checked);
+    return safeName(A.song ? A.song.name : 'click track') + (mono ? ' - click track mono.mp3' : ' - click track.mp3');
+  };
+  IO.exportMp3 = function (kbps, onProgress, where) {
     var A = CT.audio;
     A.ensure();
     var sr = A.ctx.sampleRate;
@@ -315,8 +352,9 @@
       return IO.encodeMp3(ch, kbps, onProgress);
     }).then(function (blob) {
       var base = safeName(A.song ? A.song.name : 'click track');
-      download(blob, base + (ch.mono ? ' - click track mono.mp3' : ' - click track.mp3'));
-      return { seconds: ch.seconds, bytes: blob.size };
+      return download(blob, base + (ch.mono ? ' - click track mono.mp3' : ' - click track.mp3'), where).then(function (how) {
+        return { seconds: ch.seconds, bytes: blob.size, how: how };
+      });
     });
   };
 })(typeof window !== 'undefined' ? window : globalThis);

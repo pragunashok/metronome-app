@@ -79,12 +79,15 @@
     sections().forEach(function (r) {
       var sc = r.sec;
       h += '<div class="csec">Section ' + (r.idx + 1) + (sc.bpm ? ' &middot; ' + Math.round(sc.bpm * 100) / 100 + ' BPM ' + sc.num + '/' + sc.den : '') + ' &middot; bars ' + r.start + '&ndash;' + r.end + '</div>';
-      for (var b0 = r.start; b0 <= r.end; b0 += per) {
-        var b1 = Math.min(r.end, b0 + per - 1), first = barFirst[b0], N = barFirst[b1] + barCnt[b1] - first;
+      var brk = {}; (S.project.chordBreaks || []).forEach(function (x) { brk[x] = true; });
+      for (var b0 = r.start, b1n; b0 <= r.end; b0 = b1n + 1) {
+        var b1 = Math.min(r.end, b0 + per - 1); for (var q = b0 + 1; q <= b1; q++) if (brk[q]) { b1 = q - 1; break; }      // a line break ends the row early
+        b1n = b1;
+        var first = barFirst[b0], N = barFirst[b1] + barCnt[b1] - first, nominal = barCnt[b0] * per, rowPct = Math.min(100, N / Math.max(N, nominal) * 100);
         // the chords that start in this row, in order; the one before it is held into the row
         var inRow = chords.filter(function (c) { return c.slot >= first && c.slot < first + N; }), held = null;
         for (ci = chords.length - 1; ci >= 0; ci--) if (chords[ci].slot < first || (chords[ci].slot === first && chords[ci].frac > 0)) { if (chords[ci].slot < first) { held = chords[ci]; break; } }
-        h += '<div class="crow" style="grid-template-columns:repeat(' + N + ',' + (beatW ? beatW + 'px' : 'minmax(15px,1fr)') + ')' + (beatW ? ';width:' + (N * beatW) + 'px' : '') + '">';
+        h += '<div class="crow" style="grid-template-columns:repeat(' + N + ',' + (beatW ? 'minmax(0,' + beatW + 'px)' : 'minmax(0,1fr)') + ');width:' + rowPct + '%">';
         for (var i = first; i < first + N; i++) {
           var isFirst = slotBeat[i] === 1, here = inRow.filter(function (c) { return c.slot === i; }), blocks = '';
           if (i === first && held && !(here.length && here[0].frac === 0)) {
@@ -96,7 +99,7 @@
             blocks += '<span class="cblock" data-bar="' + c.bar + '" data-beat="' + c.beat + '" style="left:' + (c.frac * 100) + '%;width:' + Math.max(0.2, (endPos - pos)) * 100 + '%">' + esc(c.name) + (c.frac ? '<sub>' + c.beat + '</sub>' : '') + '</span>';
           });
           h += '<div class="cbeat' + (isFirst ? ' first' : '') + (sel[i] ? ' sel' : '') + '" data-i="' + i + '">' +
-            (isFirst ? '<span class="cbn" data-bar="' + slotBar[i] + '">' + slotBar[i] + (labs[slotBar[i]] ? '<em>' + esc(labs[slotBar[i]]) + '</em>' : '') + '</span>' : '') + blocks + '</div>';
+            (isFirst ? '<span class="cbn' + (brk[slotBar[i]] ? ' brk' : '') + '" data-bar="' + slotBar[i] + '">' + slotBar[i] + (labs[slotBar[i]] ? '<em>' + esc(labs[slotBar[i]]) + '</em>' : '') + '</span>' : '') + blocks + '</div>';
         }
         h += '</div>';
       }
@@ -235,6 +238,16 @@
     scrollTo(Math.min(T - 1, lo));
     msg('Pasted at ' + at + '.' + (trimmed ? ' The clipboard was longer than the selection, so ' + trimmed + ' beat(s) were left out.' : '') + (res.cut ? ' ' + res.cut + ' beat(s) fell after the end of the song and were left out.' : '') + tail, !!res.cut);
   }
+  // A line break before the bar of the first selected beat: the row ends there and a new row starts. Toggle it again to remove it.
+  function toggleBreak() {
+    var s = selSlots(); if (!s.length) { msg('Click a beat first: the line will break before its bar.', true); return; }
+    var bar = slotBar[s[0]]; if (bar <= 1) { msg('There is nothing before bar 1 to break from.', true); return; }
+    var list = (S.project.chordBreaks || []).slice(), at = list.indexOf(bar);
+    if (at >= 0) list.splice(at, 1); else list.push(bar);
+    S.project.chordBreaks = TL.normalizeBreaks ? TL.normalizeBreaks(list) : list.sort(function (a, b) { return a - b; });
+    CT.app.saved(); render(); setSel(s, s[0]);
+    msg(at >= 0 ? 'Removed the line break before bar ' + bar + '.' : 'Added a line break before bar ' + bar + '.');
+  }
   function deleteSel() {
     var s = selSlots(); if (!s.length) return;
     var set = {}; s.forEach(function (i) { set[i] = true; });
@@ -353,6 +366,7 @@
         if (kl === 'c') copySel(false); else if (kl === 'x') copySel(true); else if (kl === 'v') pasteSel();
         else if (kl === 'y' || (kl === 'z' && e.shiftKey)) doRedo(); else doUndo();
       }
+      else if (mod && k === 'Enter') { e.preventDefault(); commitInput(); toggleBreak(); }
       else if (e.code === 'Space' || k === ' ') { e.preventDefault(); A.toggle(); }
       else if (k === 'Enter' || k === 'Tab') { e.preventDefault(); moveTo(i + (e.shiftKey ? -1 : 1)); }
       else if (k === 'ArrowRight') { e.preventDefault(); moveTo(e.ctrlKey || e.metaKey ? barStep(i, 1) : i + 1, e.shiftKey); }
@@ -364,7 +378,8 @@
     chart.addEventListener('keydown', function (e) {
       if (e.target === inp) return;
       var mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-      if (mod && k === 'c') { e.preventDefault(); copySel(false); }
+      if (mod && e.key === 'Enter') { e.preventDefault(); toggleBreak(); }
+      else if (mod && k === 'c') { e.preventDefault(); copySel(false); }
       else if (mod && k === 'x') { e.preventDefault(); copySel(true); }
       else if (mod && k === 'v') { e.preventDefault(); pasteSel(); }
       else if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); doUndo(); }
@@ -388,6 +403,7 @@
     $('chartUndo').addEventListener('click', doUndo); $('chartRedo').addEventListener('click', doRedo);
     $('chartCopy').addEventListener('click', function () { commitInput(); copySel(false); }); $('chartCut').addEventListener('click', function () { commitInput(); copySel(true); });
     $('chartPaste').addEventListener('click', function () { commitInput(); pasteSel(); }); $('chartDelete').addEventListener('click', function () { commitInput(); deleteSel(); });
+    $('chartBreak').addEventListener('click', function () { commitInput(); toggleBreak(); });
     $('chartRepeat').addEventListener('click', function () { commitInput(); repeatSel(); }); $('chartShift').addEventListener('click', function () { commitInput(); shiftSel(); }); $('chartShiftFrom').addEventListener('click', function () { commitInput(); shiftFrom(); });
     $('chartSelPart').addEventListener('change', function () { var p = cueRanges()[+this.value]; this.value = ''; if (p) { var r = partSlots(p); setSel(r, r[0]); scrollTo(r[0]); msg('Selected "' + p.label + '" (bars ' + p.a + '–' + p.b + ').'); } });
     $('chartPastePart').addEventListener('change', function () { var v = this.value; this.value = ''; if (v !== '') { commitInput(); pastePart(+v); } });
@@ -395,7 +411,7 @@
     if ($('chartPerRow').value !== String(perRow)) { var o = document.createElement('option'); o.textContent = String(perRow); $('chartPerRow').appendChild(o); $('chartPerRow').value = String(perRow); }
     $('chartPerRow').addEventListener('change', function () { beatW = null; saveW(); perRow = this.value === 'fit' ? 'fit' : +this.value; try { root.localStorage.setItem(KR, String(perRow)); } catch (e) { /* ignore */ } commitInput(); render(); });
     root.addEventListener('resize', function () { if (perRow === 'fit') render(); });
-    // Ctrl + wheel over the chart zooms the width of each beat (bars per row stays as chosen; the chart scrolls sideways if a row gets wider than the panel).
+    // Ctrl + wheel over the chart zooms the width of each beat (bars per row stays as chosen and a row always fits the panel, so it never scrolls sideways).
     chart.addEventListener('wheel', function (e) {
       if (!(e.ctrlKey || e.metaKey) || !e.deltaY) return;
       e.preventDefault();
@@ -406,6 +422,7 @@
       var keep = cell ? +cell.dataset.i : null, cr = chart.getBoundingClientRect(), before = cell ? cell.getBoundingClientRect() : null;
       beatW = Math.round(n * 10) / 10; saveW();
       commitInput(); render();
+      var real = chart.querySelector('.cbeat'); if (real && real.getBoundingClientRect().width + 0.5 < beatW) { beatW = Math.round(real.getBoundingClientRect().width * 10) / 10; saveW(); }   // rows never scroll sideways: the zoom stops at the panel width
       if (keep !== null) {
         var c2 = chart.querySelector('.cbeat[data-i="' + keep + '"]');
         if (c2) { var r2 = c2.getBoundingClientRect(); chart.scrollLeft += r2.left - before.left; chart.scrollTop += r2.top - before.top; }

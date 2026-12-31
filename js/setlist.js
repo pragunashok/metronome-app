@@ -117,6 +117,7 @@
       quiet = true;
       var ready;
       try { ready = APP.adopt(prep); } finally { quiet = false; }
+      S.projectName = it.fileName ? it.fileName.replace(/\.clicktrack\.json$/i, '').replace(/\.json$/i, '') : null;
       cur = i; loadingId = null; dirty = false;
       render();
       status(it.songFile ? '' : 'This entry has no audio: it plays the click only.', it.songFile ? '' : 'warn');
@@ -200,16 +201,14 @@
     render(); schedulePreload(300);
     APP.setMsg('Added "' + it.title + '" to the setlist.', 'ok');
   }
+  // "Add project files": one or more .clicktrack.json files. (Dropped files: .clicktrack.json are added; a single .setlist.txt is opened as the setlist.)
   SL.addFiles = function (files) {
     files = Array.prototype.slice.call(files || []);
-    var zips = files.filter(function (f) { return /\.zip$/i.test(f.name); });
     var jsons = files.filter(function (f) { return /\.json$/i.test(f.name); });
     var lists = files.filter(function (f) { return /\.txt$/i.test(f.name); });
-    if (!zips.length && !jsons.length && !lists.length) { APP.setMsg('Add saved project files (.clicktrack.json), a setlist text file (.txt), or open a .setlist.zip.', 'err'); return Promise.resolve(0); }
-    var first = zips.length ? SL.importZip(zips[0]) : Promise.resolve(0);
-    return first.then(function (n) {
-      return lists.length ? SL.addList(lists[0]).then(function (m) { return n + m; }) : n;
-    }).then(function (n) { return jsons.length ? addJsons(jsons).then(function (m) { return n + m; }) : n; });
+    if (!jsons.length && !lists.length) { APP.setMsg('Add saved project files (.clicktrack.json). A setlist is a .setlist.txt file: use "Open setlist…".', 'err'); return Promise.resolve(0); }
+    if (!jsons.length) return SL.openList(lists[0]);
+    return addJsons(jsons);
   };
 
   // ---------- setlist from a text file + the remembered clicktracks folder ----------
@@ -238,7 +237,7 @@
       dirHandle = h; idbSet('dir', h); showFolder();
       APP.setMsg('The app will now read songs from "' + h.name + '". Add a setlist text file to load a gig.', 'ok');
       var p = pendingList; pendingList = null; clearPendingBtn();
-      return p ? SL.addList(p) : true;
+      return p ? SL.openList(p) : true;
     }).catch(function (e) { if (!e || e.name !== 'AbortError') APP.setMsg('Could not open that folder: ' + (e && e.message || e), 'err'); return false; });
   };
   function clearPendingBtn() { var b = $('slAllow'); if (b) b.hidden = true; }
@@ -264,20 +263,20 @@
       return l.replace(/^["']|["']$/g, '').trim();
     }).filter(Boolean);
   };
-  SL.addList = function (file) {
+  // "Open setlist": reads a .setlist.txt and REPLACES the current setlist with the songs it names, read from the clicktracks folder.
+  SL.openList = function (file) {
+    if (busy) return Promise.resolve(0);
     return file.text().then(function (txt) {
       var names = SL.parseListText(txt);
       if (!names.length) { APP.setMsg('"' + file.name + '" has no song names in it.', 'err'); return 0; }
       if (!dirHandle) return needAccess(file, 'Choose your clicktracks folder first, then the setlist can be loaded.');
+      status('Checking the clicktracks folder…');
       return hasAccess().then(function (ok) {
         if (!ok) return needAccess(file, 'The browser needs your permission to read the clicktracks folder again.');
         clearPendingBtn(); pendingList = null;
-        var byLower = {}, filesOut = [], missing = [];
-        var list = [];
-        return (function collect() {
-          var it = dirHandle.entries();
-          return (function next() { return it.next().then(function (r) { if (r.done) return; if (r.value[1].kind === 'file') list.push(r.value[0]); return next(); }); })();
-        })().then(function () {
+        var byLower = {}, filesOut = [], missing = [], list = [];
+        var it = dirHandle.entries();
+        return (function next() { return it.next().then(function (r) { if (r.done) return; if (r.value[1].kind === 'file') list.push(r.value[0]); return next(); }); })().then(function () {
           list.forEach(function (n) { byLower[n.toLowerCase()] = n; });
           var chain = Promise.resolve();
           names.forEach(function (nm) {
@@ -285,45 +284,73 @@
             if (!real) { missing.push(nm); return; }
             chain = chain.then(function () { return dirHandle.getFileHandle(real); }).then(function (fh) { return fh.getFile(); }).then(function (f) { filesOut.push(f); }).catch(function () { missing.push(nm); });
           });
-          return chain.then(function () {
-            var nm = $('slName'); if (nm && !nm.value.trim()) nm.value = file.name.replace(/\.setlist\.txt$/i, '').replace(/\.txt$/i, '');
-            return addJsons(filesOut).then(function (n) {
-              if (missing.length) APP.setMsg('Added ' + n + ' song' + (n === 1 ? '' : 's') + ', but these were not found in "' + dirHandle.name + '": ' + missing.join(', '), 'err');
-              return n;
-            });
-          });
+          return chain;
+        }).then(function () {
+          if (!filesOut.length) { status('None of the songs in "' + file.name + '" were found in "' + dirHandle.name + '": ' + missing.join(', '), 'warn'); APP.setMsg('None of the songs were found in the clicktracks folder.', 'err'); return 0; }
+          if (items.length && !root.confirm('Replace the current setlist (' + items.length + ' song' + (items.length === 1 ? '' : 's') + (modified ? ', with changes you have not saved' : '') +
+              ') with "' + file.name + '" (' + filesOut.length + ' song' + (filesOut.length === 1 ? '' : 's') + ')?')) { status(''); return 0; }
+          setBusy(true);
+          return readEntries(filesOut, 'Loading').then(function (r) {
+            loadToken++; loadingId = null;                                   // cancels a song that was still loading
+            Object.keys(preps).forEach(dropPrep);
+            items = r.entries; cur = -1; dirty = false; modified = false;
+            $('slName').value = file.name.replace(/\.setlist\.txt$/i, '').replace(/\.txt$/i, '');
+            render(); schedulePreload(300);
+            var problems = missing.concat(r.bad);
+            if (problems.length) { status('Opened "' + file.name + '": ' + items.length + ' songs. Not found or unreadable: ' + problems.join(', '), 'warn'); APP.setMsg('Opened the setlist, but these could not be loaded: ' + problems.join(', '), 'err'); }
+            else { status('Opened "' + file.name + '": ' + items.length + ' song' + (items.length === 1 ? '' : 's') + '.', 'good'); APP.setMsg('Opened the setlist "' + file.name + '" (' + items.length + ' songs).', 'ok'); }
+            return items.length;
+          }).then(function (n) { setBusy(false); setProg(0, null); return n; }, function (e) { setBusy(false); setProg(0, null); throw e; });
         });
       });
-    }).catch(function (e) { APP.setMsg('Could not read the setlist file: ' + (e && e.message || e), 'err'); return 0; });
+    }).catch(function (e) { status('Could not open the setlist: ' + (e && e.message ? e.message : e), 'warn'); APP.setMsg('Could not read the setlist file: ' + (e && e.message || e), 'err'); return 0; });
   };
+  SL.addList = SL.openList;
   function initFolder() {
     showFolder();
     $('slFolder').addEventListener('click', function () { SL.chooseFolder(); });
     $('slAllow').addEventListener('click', function () {
       var f = pendingList;
       if (!dirHandle) { SL.chooseFolder(); return; }
-      if (f) SL.addList(f);
+      if (f) SL.openList(f);
     });
     idbGet('dir').then(function (h) { if (h && !dirHandle) { dirHandle = h; showFolder(); } });
   }
-  function addJsons(files) {
-    var added = 0, bad = [], chain = Promise.resolve();
-    files.forEach(function (f) {
-      chain = chain.then(function () { return f.text(); }).then(function (txt) {
+  // ---------- reading many project files, with a progress bar ----------
+  function setProg(done, total) {
+    var el = $('slProg'); if (!el) return;
+    if (total == null) { el.hidden = true; return; }
+    el.hidden = false; el.max = total; el.value = done;
+  }
+  function nextFrame() { return new Promise(function (res) { root.requestAnimationFrame(function () { root.setTimeout(res, 0); }); }); }
+  // Reads the files one after the other; resolves to { entries, bad }. Shows "Loading song 3 of 31: Name" and a progress bar.
+  function readEntries(files, label) {
+    var out = [], bad = [], n = files.length, chain = Promise.resolve();
+    files.forEach(function (f, i) {
+      var nm = f.name.replace(/\.clicktrack\.json$/i, '').replace(/\.json$/i, '');
+      chain = chain.then(function () {
+        status(label + ' song ' + (i + 1) + ' of ' + n + ': ' + nm + '…'); setProg(i, n);
+        return nextFrame();
+      }).then(function () { return f.text(); }).then(function (txt) {
         var r = IO.parseProject(txt);
         var en = entryFrom(r, f.name);
-        en.title = f.name.replace(/\.clicktrack\.json$/i, '').replace(/\.json$/i, '') || en.title; en.keepTitle = true;   // the project file's name, not the name of the audio file inside it
-        items.push(en);
-        added++;
+        en.title = nm || en.title; en.keepTitle = true; en.fileName = f.name;     // the project file's name, not the name of the audio file inside it
+        out.push(en);
       }).catch(function (e) { bad.push(f.name + ' (' + (e && e.message ? e.message : 'unreadable') + ')'); });
     });
-    return chain.then(function () {
-      if (added) modified = true;
+    return chain.then(function () { setProg(n, n); return { entries: out, bad: bad }; });
+  }
+  function addJsons(files) {
+    if (busy) return Promise.resolve(0);
+    setBusy(true);
+    return readEntries(files, 'Adding').then(function (r) {
+      r.entries.forEach(function (en) { items.push(en); });
+      if (r.entries.length) modified = true;
       render(); schedulePreload(300);
-      if (bad.length) APP.setMsg('Could not add: ' + bad.join('; '), 'err');
-      else APP.setMsg('Added ' + added + ' song' + (added === 1 ? '' : 's') + ' to the setlist.', 'ok');
-      return added;
-    });
+      if (r.bad.length) { status('Added ' + r.entries.length + ', but could not add: ' + r.bad.join('; '), 'warn'); APP.setMsg('Could not add: ' + r.bad.join('; '), 'err'); }
+      else { status('Added ' + r.entries.length + ' song' + (r.entries.length === 1 ? '' : 's') + ' to the setlist.', 'good'); APP.setMsg('Added ' + r.entries.length + ' song' + (r.entries.length === 1 ? '' : 's') + ' to the setlist.', 'ok'); }
+      return r.entries.length;
+    }).catch(function (e) { status('Could not add the files: ' + (e && e.message ? e.message : e), 'warn'); return 0; }).then(function (n) { setBusy(false); setProg(0, null); return n; });
   }
 
   // ---------- saving and opening the whole setlist (.setlist.zip) ----------
@@ -336,41 +363,37 @@
   }
   function setBusy(on) {
     busy = on;
-    ['slSave', 'slOpen', 'slAddCur', 'slAddFiles'].forEach(function (id) { $(id).disabled = on; });
+    ['slSave', 'slOpen', 'slAddCur', 'slAddFiles', 'slFolder'].forEach(function (id) { if ($(id)) $(id).disabled = on; });
   }
 
-  SL.exportZip = function () {
+  // "Save setlist": a small .setlist.txt that names the songs in order (the songs themselves stay in the clicktracks folder).
+  // It always asks where to save and what to call it.
+  SL.exportList = function () {
     if (busy) return Promise.resolve();
     if (!items.length) { APP.setMsg('The setlist is empty. Add some songs first.', 'err'); return Promise.resolve(); }
     keep();
-    var name = $('slName').value.trim();
-    var man = { app: SETLIST_ID, version: 1, name: name, mode: mode, items: [] }, files = [], total = 0;
-    items.forEach(function (it, i) {
-      var dir = pad(i + 1) + ' - ' + cleanFileName(it.title), m = { title: it.title, dir: dir }; if (it.spoken) m.spoken = it.spoken;
-      files.push({ name: dir + '/project.json', data: JSON.stringify(IO.projectData(it.project, it.songRef), null, 1) });
-      if (it.songFile) { m.song = dir + '/' + cleanFileName(it.songFile.name); files.push({ name: m.song, data: it.songFile }); total += it.songFile.size; }
-      m.tracks = it.trackFiles.map(function (f, j) {
-        if (!f) return null;
-        var n = dir + '/track' + (j + 1) + ' - ' + cleanFileName(f.name);
-        files.push({ name: n, data: f }); total += f.size;
-        return n;
+    var name = $('slName').value.trim(), fname = cleanFileName(name || 'Setlist') + '.setlist.txt';
+    return IO.askWhere(fname).then(function (where) {
+      if (where === false) { status('Save cancelled.'); return; }
+      var noFile = 0, lines = ['// ' + (name || 'Setlist') + ' - ' + items.length + ' song' + (items.length === 1 ? '' : 's') + ', in play order', '// One song per line. Lines starting with // or # are notes.', ''];
+      items.forEach(function (it) {
+        var n = it.fileName ? it.fileName.replace(/\.clicktrack\.json$/i, '').replace(/\.json$/i, '') : it.title;
+        if (!it.fileName) noFile++;
+        lines.push(n);
       });
-      man.items.push(m);
-    });
-    files.unshift({ name: 'setlist.json', data: JSON.stringify(man, null, 1) });
-    setBusy(true); status('Saving the setlist…');
-    return CT.zip.write(files, function (done) { status('Saving the setlist… ' + Math.round(100 * done / Math.max(1, total)) + '%'); }).then(function (blob) {
-      var fname = (cleanFileName(name || 'Setlist')) + '.setlist.zip';
-      IO.download(blob, fname);
-      modified = false; render();
-      status('Saved ' + items.length + ' song' + (items.length === 1 ? '' : 's') + ' to ' + fname + ' (' + (blob.size / 1048576).toFixed(0) + ' MB). Check your Downloads folder.', 'good');
+      var blob = new root.Blob([lines.join('\r\n') + '\r\n'], { type: 'text/plain' });
+      return IO.download(blob, fname, where).then(function (how) {
+        if (how === false) { status('Save cancelled.'); return; }
+        modified = false; render();
+        status('Saved ' + items.length + ' song name' + (items.length === 1 ? '' : 's') + ' to ' + (how === 'picker' ? (IO.lastSavedName || fname) : fname) + '.' + (how === 'picker' ? '' : ' Check your Downloads folder.') +
+          (noFile ? ' ' + noFile + ' song' + (noFile === 1 ? ' was' : 's were') + ' not loaded from a file, so ' + (noFile === 1 ? 'it is' : 'they are') + ' listed by title: save ' + (noFile === 1 ? 'it' : 'them') + ' as .clicktrack.json in the clicktracks folder with that name.' : ''), noFile ? 'warn' : 'good');
+      });
     }).catch(function (e) {
       status('Could not save the setlist: ' + (e && e.message ? e.message : e), 'warn');
       APP.setMsg('Could not save the setlist: ' + (e && e.message ? e.message : e), 'err');
-    }).then(function () { setBusy(false); });
+    });
   };
 
-  // Replaces the setlist with the one in a .setlist.zip. The audio is copied out of the zip, so the zip can be changed or replaced afterwards.
   SL.importZip = function (file) {
     if (busy) return Promise.resolve(0);
     setBusy(true); status('Opening ' + file.name + '…');
@@ -587,9 +610,9 @@
     $('slAddCur').addEventListener('click', addCurrent);
     $('slAddFiles').addEventListener('click', function () { $('slFile').click(); });
     $('slFile').addEventListener('change', function () { SL.addFiles(this.files); this.value = ''; });
-    $('slSave').addEventListener('click', function () { SL.exportZip(); });
+    $('slSave').addEventListener('click', function () { SL.exportList(); });
     $('slOpen').addEventListener('click', function () { $('slZip').click(); });
-    $('slZip').addEventListener('change', function () { if (this.files[0]) SL.importZip(this.files[0]); this.value = ''; });
+    $('slZip').addEventListener('change', function () { var f = this.files[0]; this.value = ''; if (f) SL.openList(f); });
     $('slPrev').addEventListener('click', function () { SL.prev(); });
     $('slNext').addEventListener('click', function () { SL.next(); });
     var HIDE_KEY = 'clicktrack-setlist-hidden';
@@ -604,6 +627,10 @@
       if (root.matchMedia && root.matchMedia(WIDE).matches) setHidden(false);     // wide screen: the panel sits in the margin
       else $('slPanel').classList.toggle('open');                                  // narrow screen: it slides in as a drawer
     });
+    if (root.matchMedia) {                                                         // zoomed out to the wide layout: a drawer left open must not linger
+      var wm = root.matchMedia(WIDE), onWide = function () { if (wm.matches) $('slPanel').classList.remove('open'); };
+      if (wm.addEventListener) wm.addEventListener('change', onWide); else if (wm.addListener) wm.addListener(onWide);
+    }
     $('slClose').addEventListener('click', function () { $('slPanel').classList.remove('open'); });
     Array.prototype.forEach.call(document.querySelectorAll('input[name=slMode]'), function (r) {
       r.checked = r.value === mode;

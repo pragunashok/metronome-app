@@ -85,7 +85,7 @@
       voiceVolume: 1,
       cues: [],
       skips: [],
-      chords: [], chordText: '',
+      chords: [], chordText: '', chordBreaks: [],
       sections: [normalizeSection({ toEnd: true })]
     };
   }
@@ -110,7 +110,7 @@
       voiceVolume: isFinite(+st.voiceVolume) && st.voiceVolume !== undefined && st.voiceVolume !== null ? clamp(+st.voiceVolume, 0, 1) : 1,
       cues: (Array.isArray(raw.cues) ? raw.cues : []).map(normalizeCue).filter(Boolean),
       skips: (Array.isArray(raw.skips) ? raw.skips : []).map(normalizeSkip).filter(Boolean).slice(0, 64),
-      chords: normalizeChords(raw.chords), chordText: typeof raw.chordText === 'string' ? raw.chordText.slice(0, 20000) : '',
+      chords: normalizeChords(raw.chords), chordBreaks: normalizeBreaks(raw.chordBreaks), chordText: typeof raw.chordText === 'string' ? raw.chordText.slice(0, 20000) : '',
       sections: secs
     };
   }
@@ -135,6 +135,12 @@
     var bar = Math.round(+c.bar), beat = Math.round((+c.beat || 1) * 2) / 2, name = String(c.name === undefined || c.name === null ? '' : c.name).trim().slice(0, 16);
     if (!isFinite(bar) || bar < 1 || bar > 5000 || !isFinite(beat) || beat < 1 || beat > 32 || !name) return null;
     return { bar: bar, beat: beat, name: name };
+  }
+  // Bars where the chord chart starts a new line (a line break before that bar).
+  function normalizeBreaks(a) {
+    var seen = {}, out = [];
+    (Array.isArray(a) ? a : []).forEach(function (b) { b = Math.round(+b); if (b > 1 && b <= 5000 && !seen[b]) { seen[b] = 1; out.push(b); } });
+    return out.sort(function (x, y) { return x - y; }).slice(0, 500);
   }
   function normalizeChords(list) {
     var l = (Array.isArray(list) ? list : []).map(normalizeChord).filter(Boolean).slice(0, 2000);
@@ -452,7 +458,7 @@
   }
 
   CT.tl = {
-    totalBars: totalBars, barBeatCount: barBeatCount, prefillCustom: prefillCustom, barStart: barStart, barAt: barAt, parseLabel: parseLabel, voiceEvents: voiceEvents, normalizeCue: normalizeCue, normalizeChords: normalizeChords, chordTime: chordTime, barBeatAt: barBeatAt,
+    totalBars: totalBars, barBeatCount: barBeatCount, prefillCustom: prefillCustom, barStart: barStart, barAt: barAt, parseLabel: parseLabel, voiceEvents: voiceEvents, normalizeCue: normalizeCue, normalizeChords: normalizeChords, normalizeBreaks: normalizeBreaks, chordTime: chordTime, barBeatAt: barBeatAt,
     KINDS: KINDS, DENS: DENS, clamp: clamp,
     defaultBeat: defaultBeat, cleanPattern: cleanPattern,
     normalizeSection: normalizeSection, normalizeTrack: normalizeTrack, MAX_TRACKS: MAX_TRACKS, newProject: newProject, normalizeProject: normalizeProject,

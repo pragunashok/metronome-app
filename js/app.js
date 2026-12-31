@@ -276,6 +276,7 @@
     $('songInfo').textContent = 'Decoding ' + file.name + '…';
     var before = S.songRef;
     A.loadSong(file).then(function () {
+      S.projectName = null;                                         // a new song: the project name comes from the song again
       var cmp = IO.compareSong(before, A.song);
       S.songRef = songRef();
       requestSpeed(S.project.speed || 1);
@@ -749,6 +750,7 @@
       A.tracks.forEach(function (t) { A.disposeTrack(t); });
       A.tracks = r.project.tracks.map(function (ts, i) { return r.trackObjs[i] || null; });
       S.project = r.project; S.songRef = r.songRef; S.sel = 0;
+      S.projectName = file.name.replace(/\.clicktrack\.json$/i, '').replace(/\.json$/i, '');   // "Save project" suggests this name again
       S.tl = TL.compute(S.project, A.song ? A.song.duration : 0);   // keep the timeline in step before anything redraws
       renderCues();
       syncSettingsUI();
@@ -794,7 +796,12 @@
     $('songFile').addEventListener('change', function () { if (this.files[0]) onSongFile(this.files[0]); this.value = ''; });
     $('btnOpenProj').addEventListener('click', function () { $('projFile').click(); });
     $('projFile').addEventListener('change', function () { if (this.files[0]) onProjectFile(this.files[0]); this.value = ''; });
-    $('btnSaveProj').addEventListener('click', function () { IO.saveProject(); setMsg($('embedSong').checked ? 'Project saved with the song included.' : 'Project saved without the song. Keep it next to the song file.', 'ok'); });
+    $('btnSaveProj').addEventListener('click', function () {
+      IO.saveProject().then(function (how) {
+        if (how === false) { setMsg('Save cancelled.', ''); return; }
+        setMsg(($('embedSong').checked ? 'Project saved with the song included.' : 'Project saved without the song. Keep it next to the song file.') + (how === 'picker' ? '' : ' It went to your Downloads folder.'), 'ok');
+      }).catch(function (e) { setMsg('Could not save the project: ' + (e && e.message || e), 'err'); });
+    });
 
     W.onTrim = setTrim;
     $('trimStart').addEventListener('change', function () { setTrim('start', this.value, true); });
@@ -814,23 +821,26 @@
     $('btnExport').addEventListener('click', function () {
       var btn = this;
       A.pause();
-      btn.disabled = true;
-      $('exportRow').hidden = false;
-      $('exportProg').value = 0;
-      $('exportMsg').textContent = 'Rendering…';
-      setTimeout(function () {
-        IO.exportMp3(+$('kbps').value, function (p) {
-          $('exportProg').value = p * 100;
-          $('exportMsg').textContent = 'Encoding… ' + Math.round(p * 100) + '%';
-        }).then(function (r) {
-          setMsg('Exported ' + fmtTime(r.seconds) + ' (' + (r.bytes / 1048576).toFixed(1) + ' MB). Pan, volume and pitch are as set in the project.', 'ok');
-        }).catch(function (e) {
-          setMsg('Export failed: ' + e.message, 'err');
-        }).then(function () {
-          btn.disabled = false;
-          $('exportRow').hidden = true;
-        });
-      }, 30);
+      IO.askWhere(IO.mp3Name()).then(function (where) {            // ask where to save first, while the click is fresh
+        if (where === false) { setMsg('Export cancelled.', ''); return; }
+        btn.disabled = true;
+        $('exportRow').hidden = false;
+        $('exportProg').value = 0;
+        $('exportMsg').textContent = 'Rendering…';
+        setTimeout(function () {
+          IO.exportMp3(+$('kbps').value, function (p) {
+            $('exportProg').value = p * 100;
+            $('exportMsg').textContent = 'Encoding… ' + Math.round(p * 100) + '%';
+          }, where).then(function (r) {
+            setMsg('Exported ' + fmtTime(r.seconds) + ' (' + (r.bytes / 1048576).toFixed(1) + ' MB). Pan, volume and pitch are as set in the project.' + (r.how === 'picker' ? '' : ' It went to your Downloads folder.'), 'ok');
+          }).catch(function (e) {
+            setMsg('Export failed: ' + e.message, 'err');
+          }).then(function () {
+            btn.disabled = false;
+            $('exportRow').hidden = true;
+          });
+        }, 30);
+      });
     });
 
 
